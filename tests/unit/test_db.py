@@ -5,10 +5,24 @@ from igs.adapters.db import (
     connect,
     customer_id_by_key,
     insert_customer_if_new,
+    insert_payment_event_if_new,
+    load_bookings,
+    load_payment_events,
+    payment_event_raw_json,
+    update_booking_status,
+    update_payment_event_outcome,
     upsert_booking,
     upsert_review_item,
 )
-from igs.domain.models import Booking, Customer, EntityType, ReasonCode, ReviewFlag
+from igs.domain.models import (
+    Booking,
+    Customer,
+    EntityType,
+    Outcome,
+    PaymentEvent,
+    ReasonCode,
+    ReviewFlag,
+)
 
 TABLES = {"customers", "bookings", "payment_events", "messages", "review_items"}
 
@@ -27,6 +41,14 @@ BOOKING = Booking(
     amount_usd_cents=610000,
     amount_raw="6100",
     source_status="pending_payment",
+)
+EVENT = PaymentEvent(
+    event_id="evt_1",
+    booking_id="R-1",
+    amount_usd_cents=610000,
+    provider_status="approved",
+    occurred_at="2026-12-10T14:02:11Z",
+    raw_json='{"a": 1}',
 )
 
 
@@ -108,6 +130,40 @@ def test_upsert_booking_updates_source_fields_but_never_status(
 
     assert row == ("Wimbledon 2027", "confirmed")
     assert count == (1,)
+
+
+def test_insert_payment_event_if_new_stores_once_and_keeps_first(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+
+    first = insert_payment_event_if_new(conn, EVENT)
+    second = insert_payment_event_if_new(conn, replace(EVENT, raw_json='{"b": 2}'))
+    stored = load_payment_events(conn)
+    raw_json = payment_event_raw_json(conn, "evt_1")
+    conn.close()
+
+    assert (first, second) == (True, False)
+    assert stored == [EVENT]
+    assert raw_json == '{"a": 1}'
+
+
+def test_load_bookings_round_trips_and_updates_write_in_place(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    upsert_booking(conn, BOOKING, None)
+    insert_payment_event_if_new(conn, EVENT)
+
+    update_booking_status(conn, "R-1", "confirmed")
+    update_payment_event_outcome(conn, "evt_1", Outcome.APPLIED)
+    bookings = load_bookings(conn)
+    status = conn.execute("SELECT status FROM bookings").fetchone()
+    outcome = conn.execute("SELECT outcome FROM payment_events").fetchone()
+    conn.close()
+
+    assert bookings == [BOOKING]
+    assert (status, outcome) == (("confirmed",), ("applied",))
 
 
 def test_upsert_review_item_keeps_one_row_and_refreshes_details(

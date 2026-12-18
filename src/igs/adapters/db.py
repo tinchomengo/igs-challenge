@@ -4,7 +4,7 @@ import sqlite3
 from importlib.resources import files
 from pathlib import Path
 
-from igs.domain.models import Booking, Customer, ReviewFlag
+from igs.domain.models import Booking, Customer, Outcome, PaymentEvent, ReviewFlag
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -85,6 +85,88 @@ def upsert_booking(
             booking.source_status,
             booking.source_status,
         ),
+    )
+
+
+def load_bookings(conn: sqlite3.Connection) -> list[Booking]:
+    """Return every stored booking, ordered by booking_id."""
+    rows = conn.execute(
+        """
+        SELECT booking_id, name_raw, trip, trip_date,
+               amount_usd_cents, amount_raw, source_status
+        FROM bookings
+        ORDER BY booking_id
+        """
+    ).fetchall()
+    return [Booking(*row) for row in rows]
+
+
+def insert_payment_event_if_new(conn: sqlite3.Connection, event: PaymentEvent) -> bool:
+    """Store the event unless its event_id exists; return whether it inserted.
+
+    This primary key is what keeps a payment from ever being registered twice.
+    """
+    cursor = conn.execute(
+        """
+        INSERT INTO payment_events (
+            event_id, booking_id, amount_usd_cents,
+            provider_status, occurred_at, raw_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (event_id) DO NOTHING
+        """,
+        (
+            event.event_id,
+            event.booking_id,
+            event.amount_usd_cents,
+            event.provider_status,
+            event.occurred_at,
+            event.raw_json,
+        ),
+    )
+    return cursor.rowcount == 1
+
+
+def payment_event_raw_json(conn: sqlite3.Connection, event_id: str) -> str:
+    """Return the payload stored for this event_id."""
+    row = conn.execute(
+        "SELECT raw_json FROM payment_events WHERE event_id = ?", (event_id,)
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"no payment event {event_id!r}")
+    raw_json: str = row[0]
+    return raw_json
+
+
+def load_payment_events(conn: sqlite3.Connection) -> list[PaymentEvent]:
+    """Return every stored payment event, ordered by event_id."""
+    rows = conn.execute(
+        """
+        SELECT event_id, booking_id, amount_usd_cents, provider_status,
+               occurred_at, raw_json
+        FROM payment_events
+        ORDER BY event_id
+        """
+    ).fetchall()
+    return [PaymentEvent(*row) for row in rows]
+
+
+def update_payment_event_outcome(
+    conn: sqlite3.Connection, event_id: str, outcome: Outcome
+) -> None:
+    """Write the outcome reconciliation derived for this event."""
+    conn.execute(
+        "UPDATE payment_events SET outcome = ? WHERE event_id = ?",
+        (outcome, event_id),
+    )
+
+
+def update_booking_status(
+    conn: sqlite3.Connection, booking_id: str, status: str
+) -> None:
+    """Write the status reconciliation derived for this booking."""
+    conn.execute(
+        "UPDATE bookings SET status = ? WHERE booking_id = ?", (status, booking_id)
     )
 
 
