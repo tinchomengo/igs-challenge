@@ -39,7 +39,6 @@ class CustomersAndBookingsCounters:
     customers_existing: int = 0
     bookings_upserted: int = 0
     duplicate_rows: int = 0
-    flagged: int = 0
 
 
 @dataclass
@@ -53,7 +52,6 @@ class PaymentsCounters:
     rejected: int = 0
     pending: int = 0
     unverifiable: int = 0
-    flagged: int = 0
 
 
 @dataclass
@@ -61,7 +59,6 @@ class MessagesCounters:
     classified: int = 0
     already_classified: int = 0
     failed: int = 0
-    flagged: int = 0
 
 
 def run_customers_and_bookings(
@@ -75,7 +72,6 @@ def run_customers_and_bookings(
     with conn:
         for flag in deduped.flags:
             upsert_review_item(conn, flag)
-            counters.flagged += 1
 
         for row in deduped.rows:
             prepared = prepare_booking(row)
@@ -98,7 +94,6 @@ def run_customers_and_bookings(
 
             for flag in prepared.flags:
                 upsert_review_item(conn, flag)
-                counters.flagged += 1
 
     return counters
 
@@ -123,7 +118,6 @@ def run_payments(
             counters.events_already_stored += 1
             if payment_event_raw_json(conn, event.event_id) != event.raw_json:
                 upsert_review_item(conn, event_id_conflict_flag(event.event_id))
-                counters.flagged += 1
 
         events_by_booking: dict[str, list[PaymentEvent]] = {}
         for stored in load_payment_events(conn):
@@ -148,7 +142,6 @@ def run_payments(
                 update_booking_status(conn, booking.booking_id, result.status)
             for flag in result.flags:
                 upsert_review_item(conn, flag)
-                counters.flagged += 1
 
     return counters
 
@@ -190,7 +183,6 @@ def run_messages(
             for flag in flags:
                 upsert_review_item(conn, flag)
         counters.classified += 1
-        counters.flagged += len(flags)
 
     return counters
 

@@ -84,7 +84,6 @@ def test_customers_and_bookings_counters(conn: sqlite3.Connection) -> None:
         customers_existing=0,
         bookings_upserted=22,
         duplicate_rows=1,
-        flagged=4,
     )
 
 
@@ -101,7 +100,6 @@ def test_payments_counters(conn: sqlite3.Connection) -> None:
         rejected=1,
         pending=1,
         unverifiable=0,
-        flagged=4,
     )
 
 
@@ -226,9 +224,7 @@ def test_customers_and_bookings_rerun_changes_nothing(
 def test_messages_counters(conn: sqlite3.Connection) -> None:
     *_, counters = _run_all(conn)
 
-    assert counters == MessagesCounters(
-        classified=10, already_classified=0, failed=0, flagged=7
-    )
+    assert counters == MessagesCounters(classified=10, already_classified=0, failed=0)
     items = conn.execute(
         "SELECT entity_ref, reason_code FROM review_items WHERE entity_type = 'message'"
     ).fetchall()
@@ -318,9 +314,7 @@ def test_pipeline_rerun_changes_nothing(conn: sqlite3.Connection) -> None:
     assert second.events_already_stored == 11
     assert (second.applied, second.overpayment) == (first.applied, first.overpayment)
     assert spy.calls == 0
-    assert messages == MessagesCounters(
-        classified=0, already_classified=10, failed=0, flagged=0
-    )
+    assert messages == MessagesCounters(classified=0, already_classified=10, failed=0)
 
 
 def test_failed_message_stays_unclassified_and_is_retried(
@@ -329,9 +323,7 @@ def test_failed_message_stays_unclassified_and_is_retried(
     failing = SpyClassifier(failing_texts=frozenset({_message_text("M-03")}))
     *_, first = _run_all(conn, failing)
 
-    assert first == MessagesCounters(
-        classified=9, already_classified=0, failed=1, flagged=7
-    )
+    assert first == MessagesCounters(classified=9, already_classified=0, failed=1)
     assert (
         _scalar(conn, "SELECT category FROM messages WHERE message_id = 'M-03'") is None
     )
@@ -343,9 +335,7 @@ def test_failed_message_stays_unclassified_and_is_retried(
     *_, second = _run_all(conn, retry)
 
     assert retry.calls == 1
-    assert second == MessagesCounters(
-        classified=1, already_classified=9, failed=0, flagged=0
-    )
+    assert second == MessagesCounters(classified=1, already_classified=9, failed=0)
     assert (
         _scalar(conn, "SELECT category FROM messages WHERE message_id = 'M-03'")
         == "trip_inquiry"

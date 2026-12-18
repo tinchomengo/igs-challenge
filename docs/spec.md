@@ -22,7 +22,12 @@ Build a CLI program that (1) loads customers from bookings into a simulated CRM 
 
 - Arguments via `argparse`. Database at `var/app.db` (gitignored).
 - The program reads configuration only from environment variables. To use a local `.env`, run `uv run --env-file .env python main.py`; no `python-dotenv` dependency.
-- Output: one Rich table per stage with its counters (section 7), then the open review queue grouped by reason code.
+- Output (Rich), in order:
+  1. A header line: the mode (`offline (keyword classifier)` or `LLM <host>/<model>`) and the database path.
+  2. One table per stage with its counters (section 7).
+  3. A `Database` table: rows per table (`customers`, `bookings`, `payment_events`, `messages`, `review_items`) before and after the run, and the difference. On a re-run every difference is 0: the visible idempotency check (NFR-1).
+  4. The open review queue grouped by reason code, in pipeline order (booking, payment, message): a count per code, then `entity_ref` and details for each item, ordered by `entity_ref`.
+- The output is deterministic (no timestamps, stable ordering) and never prints message text or emails (NFR-5): the queue shows only stored review details.
 - `main.py` only calls `igs.cli.main()`.
 
 ## 3. Git flow and CI
@@ -151,7 +156,7 @@ Sources return raw strings. Normalization happens in the domain.
    - Booking: `INSERT ... ON CONFLICT(booking_id) DO UPDATE` of the source fields (the sheet is the source of truth for bookings). On insert, `status` starts equal to `source_status`.
    - Flags on the booking: `invalid_email` (details: missing or malformed; customer keyed by phone), `invalid_amount` (details: missing or the raw value), `invalid_date`, `invalid_source_status`.
 
-Counters: `customers_inserted`, `customers_existing`, `bookings_upserted`, `duplicate_rows`, `flagged`.
+Counters: `customers_inserted`, `customers_existing`, `bookings_upserted`, `duplicate_rows`.
 
 ### 7.4 Stage 2: payments (one transaction)
 
@@ -207,7 +212,7 @@ Flags from reconciliation:
 
 `rejected` and `pending` don't create review items; they're normal provider states and appear in message context (M-02).
 
-Counters: `events_new`, `events_already_stored`, then outcome totals (`applied`, `overpayment`, `orphan`, `on_cancelled`, `rejected`, `pending`, `unverifiable`), `flagged`.
+Counters: `events_new`, `events_already_stored`, then outcome totals (`applied`, `overpayment`, `orphan`, `on_cancelled`, `rejected`, `pending`, `unverifiable`).
 
 ### 7.5 Stage 3: messages (one transaction per message)
 
@@ -254,7 +259,9 @@ class MessageClassifier(Protocol):
 
 **Context enrichment:** each message review item's details include the booking's ledger facts, for example `R-1005: source pending_payment, status confirmed, paid 3900/3900, events: evt_002 applied` or `R-1017: source confirmed, 0 payment events`. The person reviewing M-04 sees there's one charge on our side and checks the provider dashboard. M-09 shows a confirmed booking with no payment on record. There's no separate cross-source rule, so payment flags never depend on LLM output.
 
-Counters: `classified`, `already_classified`, `failed`, `flagged`.
+Counters: `classified`, `already_classified`, `failed`.
+
+Review items are not counted per stage: the `review_items` row of the `Database` table (section 2) shows how many each run added.
 
 ## 8. Data model (`schema.sql`)
 
