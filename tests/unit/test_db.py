@@ -3,12 +3,17 @@ from pathlib import Path
 
 from igs.adapters.db import (
     connect,
+    count_classified_messages,
     customer_id_by_key,
     insert_customer_if_new,
+    insert_message_if_new,
     insert_payment_event_if_new,
+    list_unclassified_messages,
+    load_booking_context,
     load_bookings,
     load_payment_events,
     payment_event_raw_json,
+    save_classification,
     update_booking_status,
     update_payment_event_outcome,
     upsert_booking,
@@ -16,8 +21,13 @@ from igs.adapters.db import (
 )
 from igs.domain.models import (
     Booking,
+    BookingContext,
+    Category,
+    Classification,
     Customer,
     EntityType,
+    EventOutcome,
+    MessageRow,
     Outcome,
     PaymentEvent,
     ReasonCode,
@@ -180,3 +190,80 @@ def test_upsert_review_item_keeps_one_row_and_refreshes_details(
     conn.close()
 
     assert rows == [("booking", "R-1", "invalid_amount", "new", "open")]
+
+
+MESSAGE = MessageRow(message_id="M-1", booking_id="R-1", text="Quiero cancelar.")
+CLASSIFICATION = Classification(
+    category=Category.PAYMENT_ISSUE,
+    intents=(Category.PAYMENT_ISSUE, Category.BOOKING_CHANGE),
+    confidence=0.9,
+    reason="Asks about a payment.",
+)
+
+
+def test_insert_message_if_new_stores_once(tmp_path: Path) -> None:
+    conn = connect(_db_path(tmp_path))
+
+    first = insert_message_if_new(conn, MESSAGE)
+    second = insert_message_if_new(conn, replace(MESSAGE, text="other"))
+    unclassified = list_unclassified_messages(conn)
+    conn.close()
+
+    assert (first, second) == (True, False)
+    assert unclassified == [MESSAGE]
+
+
+def test_save_classification_writes_once_and_never_overwrites(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    insert_message_if_new(conn, MESSAGE)
+    insert_message_if_new(conn, replace(MESSAGE, message_id="M-2"))
+
+    save_classification(conn, "M-1", CLASSIFICATION, "keyword")
+    save_classification(
+        conn, "M-1", replace(CLASSIFICATION, category=Category.OTHER), "other"
+    )
+    row = conn.execute(
+        "SELECT category, intents, confidence, reason, classifier"
+        " FROM messages WHERE message_id = 'M-1'"
+    ).fetchone()
+    unclassified = list_unclassified_messages(conn)
+    classified = count_classified_messages(conn)
+    conn.close()
+
+    assert row == (
+        "payment_issue",
+        '["payment_issue", "booking_change"]',
+        0.9,
+        "Asks about a payment.",
+        "keyword",
+    )
+    assert [message.message_id for message in unclassified] == ["M-2"]
+    assert classified == 1
+
+
+def test_load_booking_context_reads_booking_and_event_outcomes(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    upsert_booking(conn, BOOKING, None)
+    insert_payment_event_if_new(conn, EVENT)
+    insert_payment_event_if_new(conn, replace(EVENT, event_id="evt_0"))
+    update_payment_event_outcome(conn, "evt_1", Outcome.APPLIED)
+
+    context = load_booking_context(conn, "R-1")
+    missing = load_booking_context(conn, "R-404")
+    conn.close()
+
+    assert context == BookingContext(
+        booking_id="R-1",
+        source_status="pending_payment",
+        status="pending_payment",
+        amount_usd_cents=610000,
+        events=(
+            EventOutcome("evt_0", 610000, None),
+            EventOutcome("evt_1", 610000, "applied"),
+        ),
+    )
+    assert missing is None

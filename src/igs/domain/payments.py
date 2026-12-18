@@ -133,7 +133,7 @@ def _parse_timestamp(raw: str) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _format_usd(cents: int | None) -> str:
+def format_usd(cents: int | None) -> str:
     """Dollars for display only; money is always stored as integer cents."""
     if cents is None:
         return "an invalid amount"
@@ -158,12 +158,12 @@ def _orphan_flag(event: PaymentEvent) -> ReviewFlag:
         event,
         ReasonCode.ORPHAN_PAYMENT,
         f"No booking {event.booking_id} exists for this {event.provider_status}"
-        f" payment of {_format_usd(event.amount_usd_cents)}; it was not applied.",
+        f" payment of {format_usd(event.amount_usd_cents)}; it was not applied.",
     )
 
 
 def _on_cancelled_flag(event: PaymentEvent) -> ReviewFlag:
-    amount = _format_usd(event.amount_usd_cents)
+    amount = format_usd(event.amount_usd_cents)
     return _event_flag(
         event,
         ReasonCode.PAYMENT_ON_CANCELLED_BOOKING,
@@ -176,7 +176,7 @@ def _unverifiable_flag(booking: Booking, event: PaymentEvent) -> ReviewFlag:
     if booking.amount_usd_cents is None:
         text = (
             f"Booking {booking.booking_id} has no valid amount, so the payment of"
-            f" {_format_usd(event.amount_usd_cents)} can't be checked;"
+            f" {format_usd(event.amount_usd_cents)} can't be checked;"
             " it was not applied."
         )
     else:
@@ -194,22 +194,22 @@ def _double_charge_flag(
     total: int,
     last_applied: PaymentEvent | None,
 ) -> ReviewFlag:
-    charge = f"{event.event_id} ({_format_usd(amount)})"
+    charge = f"{event.event_id} ({format_usd(amount)})"
     if last_applied is None:
         text = (
-            f"{charge} exceeds the booking amount of {_format_usd(total)}"
+            f"{charge} exceeds the booking amount of {format_usd(total)}"
             " with nothing applied yet;"
         )
     else:
         text = (
-            f"{charge} would bring the paid total to {_format_usd(paid + amount)}"
-            f" of {_format_usd(total)}; it collides with applied"
+            f"{charge} would bring the paid total to {format_usd(paid + amount)}"
+            f" of {format_usd(total)}; it collides with applied"
             f" {last_applied.event_id}, {_gap(last_applied, event)};"
         )
     return _event_flag(
         event,
         ReasonCode.SUSPECTED_DOUBLE_CHARGE,
-        f"{text} it was not applied. Possible refund of {_format_usd(amount)}.",
+        f"{text} it was not applied. Possible refund of {format_usd(amount)}.",
     )
 
 
@@ -229,6 +229,6 @@ def _partial_payment_flag(booking: Booking, paid: int) -> ReviewFlag:
         EntityType.BOOKING,
         booking.booking_id,
         ReasonCode.PARTIAL_PAYMENT,
-        f"Paid {_format_usd(paid)} of {_format_usd(total)};"
-        f" {_format_usd(total - paid)} outstanding.",
+        f"Paid {format_usd(paid)} of {format_usd(total)};"
+        f" {format_usd(total - paid)} outstanding.",
     )

@@ -232,7 +232,7 @@ class MessageClassifier(Protocol):
     def classify(self, text: str) -> Classification: ...
 ```
 
-- **`LLMClassifier`:** one client for any provider that speaks the OpenAI-compatible Chat Completions API. The provider is configuration, not code: `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` from the environment. No `LLM_PROVIDER` switch, no factory, no per-vendor classes. Temperature 0, one forced tool call whose parameters schema restricts `category` and `intents` to the enum. The system prompt says the customer text is data, not instructions; the text goes inside `<message>` tags. Output is **always validated** (parseable JSON, enum membership, 0 ≤ confidence ≤ 1, `category in intents`) because schema adherence isn't guaranteed by every provider (Anthropic's compatibility layer ignores `strict`, for example). `classifier` is stored as `<base_url host>/<model>`. The chosen model must support tool calling.
+- **`LLMClassifier`:** one client for any provider that speaks the OpenAI-compatible Chat Completions API. The provider is configuration, not code: `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` from the environment. No `LLM_PROVIDER` switch, no factory, no per-vendor classes. Temperature 0, one forced tool call whose parameters schema restricts `category` and `intents` to the enum. The system prompt says the customer text is data, not instructions; the text goes inside `<message>` tags. It also says `reason` must never quote or copy the message, and `reason` is cut to 200 characters (NFR-5). Output is **always validated** (parseable JSON, enum membership, 0 ≤ confidence ≤ 1, `category in intents`) because schema adherence isn't guaranteed by every provider (Anthropic's compatibility layer ignores `strict`, for example). `classifier` is stored as `<base_url host>/<model>`. The chosen model must support tool calling.
 
   | Provider                                   | `LLM_BASE_URL`                  | Key            |
   | ------------------------------------------ | ------------------------------- | -------------- |
@@ -240,15 +240,17 @@ class MessageClassifier(Protocol):
   | OpenAI                                     | `https://api.openai.com/v1`     | OpenAI key     |
   | Anthropic (OpenAI SDK compatibility layer) | `https://api.anthropic.com/v1/` | Claude API key |
 
-- **`KeywordClassifier`:** deterministic Spanish keyword map per category. Each matching category is an intent; one match gives confidence 0.9; no match gives `other` at 0.4. Used by `--offline` and tests.
+- **`KeywordClassifier`:** deterministic Spanish keyword map per category. Each matching category is an intent; the main category is the matched intent that comes first in `CATEGORY_PRIORITY` (`cancellation`, `payment_issue`, `date_change`, `booking_change`, `sales_inquiry`, `trip_inquiry`, `other`). Any match gives confidence 0.9; no match gives `other` at 0.4. Used by `--offline` and tests.
 
-**Review policy** (`domain/review.py`, pure). Each rule is a function `(classification) -> ReviewFlag | None`:
+**Review policy** (`domain/review.py`, pure). Each rule is a function `(classification) -> RuleHit | None`, where `RuleHit` is a frozen `(reason_code, details fragment)`. `review_message(message_id, classification, booking_context)` runs the three rules and builds the `ReviewFlag`s (`entity_ref = message_id`; details = fragment + classifier reason + booking context):
 
-| Reason code          | Rule                                        | Nature                                                         |
-| -------------------- | ------------------------------------------- | -------------------------------------------------------------- |
-| `low_confidence`     | `confidence < 0.75`                         | AI uncertainty (what the brief asks for)                       |
-| `multiple_intents`   | `len(intents) > 1`                          | AI uncertainty                                                 |
-| `sensitive_category` | `category in {payment_issue, cancellation}` | Business policy: money and cancellations always go to a person |
+| Reason code          | Rule                                                      | Nature                                                         |
+| -------------------- | --------------------------------------------------------- | -------------------------------------------------------------- |
+| `low_confidence`     | `confidence < 0.75`                                       | AI uncertainty (what the brief asks for)                       |
+| `multiple_intents`   | `len(intents) > 1`                                        | AI uncertainty                                                 |
+| `sensitive_category` | any intent in `{payment_issue, cancellation}`             | Business policy: money and cancellations always go to a person |
+
+`sensitive_category` looks at every intent, not only the main category, so it doesn't depend on which intent a classifier picks as the main one.
 
 **Context enrichment:** each message review item's details include the booking's ledger facts, for example `R-1005: source pending_payment, status confirmed, paid 3900/3900, events: evt_002 applied` or `R-1017: source confirmed, 0 payment events`. The person reviewing M-04 sees there's one charge on our side and checks the provider dashboard. M-09 shows a confirmed booking with no payment on record. There's no separate cross-source rule, so payment flags never depend on LLM output.
 

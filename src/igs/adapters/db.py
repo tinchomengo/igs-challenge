@@ -1,10 +1,21 @@
 """SQLite access. All SQL lives in this module."""
 
+import json
 import sqlite3
 from importlib.resources import files
 from pathlib import Path
 
-from igs.domain.models import Booking, Customer, Outcome, PaymentEvent, ReviewFlag
+from igs.domain.models import (
+    Booking,
+    BookingContext,
+    Classification,
+    Customer,
+    EventOutcome,
+    MessageRow,
+    Outcome,
+    PaymentEvent,
+    ReviewFlag,
+)
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -180,4 +191,96 @@ def upsert_review_item(conn: sqlite3.Connection, flag: ReviewFlag) -> None:
             details = excluded.details
         """,
         (flag.entity_type, flag.entity_ref, flag.reason_code, flag.details),
+    )
+
+
+def insert_message_if_new(conn: sqlite3.Connection, message: MessageRow) -> bool:
+    """Store the message unless its message_id exists; messages are immutable."""
+    cursor = conn.execute(
+        """
+        INSERT INTO messages (message_id, booking_id, text)
+        VALUES (?, ?, ?)
+        ON CONFLICT (message_id) DO NOTHING
+        """,
+        (message.message_id, message.booking_id, message.text),
+    )
+    return cursor.rowcount == 1
+
+
+def list_unclassified_messages(conn: sqlite3.Connection) -> list[MessageRow]:
+    """Return the messages with no category yet, ordered by message_id."""
+    rows = conn.execute(
+        """
+        SELECT message_id, booking_id, text
+        FROM messages
+        WHERE category IS NULL
+        ORDER BY message_id
+        """
+    ).fetchall()
+    return [MessageRow(*row) for row in rows]
+
+
+def count_classified_messages(conn: sqlite3.Connection) -> int:
+    """Return how many stored messages already have a category."""
+    row = conn.execute(
+        "SELECT count(*) FROM messages WHERE category IS NOT NULL"
+    ).fetchone()
+    count: int = row[0]
+    return count
+
+
+def save_classification(
+    conn: sqlite3.Connection,
+    message_id: str,
+    classification: Classification,
+    classifier_name: str,
+) -> None:
+    """Write a classification once; an already classified message is left as is."""
+    conn.execute(
+        """
+        UPDATE messages
+        SET category = ?, intents = ?, confidence = ?, reason = ?, classifier = ?
+        WHERE message_id = ? AND category IS NULL
+        """,
+        (
+            classification.category,
+            json.dumps([intent.value for intent in classification.intents]),
+            classification.confidence,
+            classification.reason,
+            classifier_name,
+            message_id,
+        ),
+    )
+
+
+def load_booking_context(
+    conn: sqlite3.Connection, booking_id: str
+) -> BookingContext | None:
+    """Return one booking's ledger facts and its events, or None if it doesn't exist."""
+    booking = conn.execute(
+        """
+        SELECT source_status, status, amount_usd_cents
+        FROM bookings
+        WHERE booking_id = ?
+        """,
+        (booking_id,),
+    ).fetchone()
+    if booking is None:
+        return None
+    events = conn.execute(
+        """
+        SELECT event_id, amount_usd_cents, outcome
+        FROM payment_events
+        WHERE booking_id = ?
+        ORDER BY event_id
+        """,
+        (booking_id,),
+    ).fetchall()
+    source_status, status, amount_usd_cents = booking
+    return BookingContext(
+        booking_id,
+        source_status,
+        status,
+        amount_usd_cents,
+        tuple(EventOutcome(*event) for event in events),
     )

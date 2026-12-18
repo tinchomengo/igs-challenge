@@ -9,7 +9,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from igs.domain.models import BookingRow, PaymentEventRow, ProviderStatus, SourceStatus
+from igs.domain.models import (
+    BookingRow,
+    MessageRow,
+    PaymentEventRow,
+    ProviderStatus,
+    SourceStatus,
+)
 
 SOURCE_STATUS_BY_SPANISH = {
     "confirmada": SourceStatus.CONFIRMED.value,
@@ -67,3 +73,16 @@ def _parse_payment_event(obj: dict[str, Any]) -> PaymentEventRow:
         occurred_at=str(obj["fecha"]),
         raw_json=json.dumps(obj, sort_keys=True, default=str),
     )
+
+
+def read_messages(path: str | Path) -> list[MessageRow]:
+    """Read every customer message, in file order."""
+    with Path(path).open(encoding="utf-8-sig", newline="") as file:
+        return [
+            MessageRow(
+                message_id=row["mensaje_id"],
+                booking_id=row["reserva_id"],
+                text=row["mensaje"],
+            )
+            for row in csv.DictReader(file, restval="")
+        ]
