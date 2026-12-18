@@ -1,0 +1,13 @@
+[
+  {"evento_id": "evt_001", "reserva_id": "R-1003", "monto_usd": 5800, "estado": "aprobado", "fecha": "2026-12-10T14:02:11Z"},
+  {"evento_id": "evt_002", "reserva_id": "R-1005", "monto_usd": 3900, "estado": "aprobado", "fecha": "2026-12-10T15:20:45Z"},
+  {"evento_id": "evt_003", "reserva_id": "R-1006", "monto_usd": 3400, "estado": "rechazado", "fecha": "2026-12-10T16:05:02Z"},
+  {"evento_id": "evt_002", "reserva_id": "R-1005", "monto_usd": 3900, "estado": "aprobado", "fecha": "2026-12-10T15:20:45Z"},
+  {"evento_id": "evt_004", "reserva_id": "R-1013", "monto_usd": 3400, "estado": "aprobado", "fecha": "2026-12-11T09:12:30Z"},
+  {"evento_id": "evt_005", "reserva_id": "R-1018", "monto_usd": 1200, "estado": "aprobado", "fecha": "2026-12-11T10:44:18Z"},
+  {"evento_id": "evt_006", "reserva_id": "R-9999", "monto_usd": 2500, "estado": "aprobado", "fecha": "2026-12-11T11:01:55Z"},
+  {"evento_id": "evt_007", "reserva_id": "R-1020", "monto_usd": 3400, "estado": "aprobado", "fecha": "2026-12-11T12:30:00Z"},
+  {"evento_id": "evt_008", "reserva_id": "R-1020", "monto_usd": 3400, "estado": "aprobado", "fecha": "2026-12-11T12:31:10Z"},
+  {"evento_id": "evt_009", "reserva_id": "R-1010", "monto_usd": 3100, "estado": "aprobado", "fecha": "2026-12-12T08:15:40Z"},
+  {"evento_id": "evt_010", "reserva_id": "R-1021", "monto_usd": 2400, "estado": "pendiente", "fecha": "2026-12-12T09:00:00Z"}
+]

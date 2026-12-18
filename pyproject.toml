@@ -1,0 +1,36 @@
+[project]
+name = "igs"
+version = "0.1.0"
+description = "Load bookings into a simulated CRM, reconcile payment events and triage customer messages."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "openai>=3.73.0",
+    "rich>=15.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.ruff]
+extend-exclude = ["docs"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
