@@ -12,7 +12,7 @@ One English term per concept. Never mix synonyms (no `reservation`, `notice`, `c
 | cliente          | customer          | Table `customers`; the simulated CRM                             |
 | aviso de pago    | payment event     | Table `payment_events`, id `event_id`. Not "notice" or "webhook" |
 | mensaje          | message           | Table `messages`, id `message_id`                                |
-| monto_usd        | `amount_usd`      | Always carries the currency suffix                               |
+| monto_usd        | `amount_usd_cents` | Integer cents; always carries the currency suffix               |
 | estado (reserva) | `source_status`   | As received from the bookings sheet                              |
 | —                | `status`          | Derived booking status, written only by the payments stage       |
 | estado (aviso)   | `provider_status` | As received from the payment provider                            |
@@ -39,7 +39,8 @@ One English term per concept. Never mix synonyms (no `reservation`, `notice`, `c
 - Tables: plural `snake_case` (`payment_events`). Columns: `snake_case`.
 - Primary keys: the natural id as `<entity>_id` when the source provides one (`booking_id`, `event_id`, `message_id`); otherwise `id`.
 - Foreign keys: `<entity>_id` (`customer_id`). A reference with no foreign key constraint is named `<entity>_ref` (`entity_ref`).
-- Suffixes: `_raw` for the value as received (`email_raw`, `amount_raw`), `_norm` for its normalized form (`email_norm`), `_usd` for money, `_date` for ISO dates (`trip_date`), `_at` for UTC ISO 8601 timestamps (`occurred_at`), `_json` for serialized JSON (`raw_json`).
+- Suffixes: `_raw` for the value as received (`email_raw`, `amount_raw`), `_norm` for its normalized form (`email_norm`), `_usd_cents` for money (`amount_usd_cents`), `_date` for ISO dates (`trip_date`), `_at` for UTC ISO 8601 timestamps (`occurred_at`), `_json` for serialized JSON (`raw_json`).
+- Money is stored as integer cents with a `_usd_cents` suffix; format as dollars only for display.
 - Source ids are stored verbatim: `R-1001`, `evt_001`, `M-01`.
 
 ## 4. Codes and enum values

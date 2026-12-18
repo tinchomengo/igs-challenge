@@ -126,8 +126,8 @@ The only abstraction is `MessageClassifier` (a `Protocol`), because two implemen
 
 | File                    | Mapping                                                                                                                                                                                                                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reservas.csv`          | `reserva_id`→`booking_id`, `nombre`→`name`, `email`, `telefono`→`phone`, `viaje`→`trip`, `fecha_viaje`→`trip_date`, `monto_usd`→`amount_usd`, `estado`→`source_status` (`confirmada`→`confirmed`, `pendiente_pago`→`pending_payment`, `cancelada`→`cancelled`)                    |
-| `avisos_de_pago.json`   | `evento_id`→`event_id`, `reserva_id`→`booking_id`, `monto_usd`→`amount_usd`, `estado`→`provider_status` (`aprobado`→`approved`, `rechazado`→`rejected`, `pendiente`→`pending`), `fecha`→`occurred_at`. Keep the original object as `raw_json` (`json.dumps(obj, sort_keys=True)`) |
+| `reservas.csv`          | `reserva_id`→`booking_id`, `nombre`→`name`, `email`, `telefono`→`phone`, `viaje`→`trip`, `fecha_viaje`→`trip_date`, `monto_usd`→`amount_raw`, `estado`→`source_status` (`confirmada`→`confirmed`, `pendiente_pago`→`pending_payment`, `cancelada`→`cancelled`)                    |
+| `avisos_de_pago.json`   | `evento_id`→`event_id`, `reserva_id`→`booking_id`, `monto_usd`→`amount_raw`, `estado`→`provider_status` (`aprobado`→`approved`, `rechazado`→`rejected`, `pendiente`→`pending`), `fecha`→`occurred_at`. Keep the original object as `raw_json` (`json.dumps(obj, sort_keys=True)`) |
 | `mensajes_clientes.csv` | `mensaje_id`→`message_id`, `reserva_id`→`booking_id`, `mensaje`→`text`                                                                                                                                                                                                            |
 
 Sources return raw strings. Normalization happens in the domain.
@@ -139,7 +139,7 @@ Sources return raw strings. Normalization happens in the domain.
 | `normalize_email`  | `strip().lower()`; valid only if it matches `^[^@\s]+@[^@\s]+\.[^@\s]+$`; otherwise `None`                  |
 | `normalize_phone`  | Digits only (`+54 9 11 5555-1201` → `5491155551201`); empty → `None`                                        |
 | `normalize_date`   | Accept `YYYY-MM-DD` and `DD/MM/YYYY`, return ISO; otherwise `None`                                          |
-| `normalize_amount` | Parse as a number; return it only if > 0; otherwise `None` (never guess: `-6100` is not turned into `6100`) |
+| `normalize_amount` | Accepts `str \| int \| Decimal` (no float; JSON is loaded with `parse_float=Decimal`). Parse with `Decimal(str(value))`; return integer cents (`4200` → `420000`, `"4200.50"` → `420050`) only if finite, > 0 and at most 2 decimal places; otherwise `None` (never guess: `-6100` is not turned into `6100`) |
 | `normalize_name`   | Strip and collapse whitespace                                                                               |
 | `customer_key`     | `email:<email>` if the email is valid, else `phone:<digits>`, else `None`                                   |
 
@@ -158,7 +158,7 @@ Counters: `customers_inserted`, `customers_existing`, `bookings_upserted`, `dupl
 **Idempotency guard (the core of the video):**
 
 ```sql
-INSERT INTO payment_events (event_id, booking_id, amount_usd, provider_status, occurred_at, raw_json)
+INSERT INTO payment_events (event_id, booking_id, amount_usd_cents, provider_status, occurred_at, raw_json)
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_id) DO NOTHING;
 ```
@@ -179,9 +179,9 @@ Events for a booking are processed in `(occurred_at, event_id)` order, keeping `
 | `provider_status == rejected`                  | `rejected`     | No                    |
 | `provider_status == pending`                   | `pending`      | No                    |
 | `booking.source_status == cancelled`           | `on_cancelled` | No                    |
-| `booking.amount_usd is None`                   | `unverifiable` | No                    |
-| `paid + event.amount_usd > booking.amount_usd` | `overpayment`  | No                    |
-| otherwise                                      | `applied`      | Yes, `paid += amount` |
+| `booking.amount_usd_cents is None`                         | `unverifiable` | No                          |
+| `paid + event.amount_usd_cents > booking.amount_usd_cents` | `overpayment`  | No                          |
+| otherwise                                                  | `applied`      | Yes, `paid += amount_cents` |
 
 There's no time window. An event that would push the applied total above the booking amount is never applied. That catches a double charge (evt_008) without an arbitrary threshold, while allowing legitimate installments that add up to the total.
 
@@ -189,9 +189,9 @@ Derived status:
 
 ```
 cancelled        if source_status == cancelled
-source_status    if amount_usd is None
-confirmed        if paid == amount_usd
-partially_paid   if 0 < paid < amount_usd
+source_status    if amount_usd_cents is None
+confirmed        if paid == amount_usd_cents
+partially_paid   if 0 < paid < amount_usd_cents
 source_status    otherwise
 ```
 
@@ -261,19 +261,21 @@ Five tables, each with a natural key. Use `INTEGER PRIMARY KEY` without `AUTOINC
 | Table            | Key                                                                  | Columns                                                                                                            |
 | ---------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `customers`      | `id` INTEGER PK; `dedup_key` UNIQUE                                  | `name`, `email_raw`, `email_norm`, `phone_norm`                                                                    |
-| `bookings`       | `booking_id` TEXT PK                                                 | `customer_id` FK NULL, `name_raw`, `trip`, `trip_date`, `amount_usd` NULL, `amount_raw`, `source_status`, `status` |
-| `payment_events` | `event_id` TEXT PK                                                   | `booking_id` (no FK: orphans allowed), `amount_usd`, `provider_status`, `occurred_at`, `raw_json`, `outcome` NULL  |
+| `bookings`       | `booking_id` TEXT PK                                                 | `customer_id` FK NULL, `name_raw`, `trip`, `trip_date`, `amount_usd_cents` NULL, `amount_raw`, `source_status`, `status` |
+| `payment_events` | `event_id` TEXT PK                                                   | `booking_id` (no FK: orphans allowed), `amount_usd_cents` NULL, `provider_status`, `occurred_at`, `raw_json`, `outcome` NULL  |
 | `messages`       | `message_id` TEXT PK                                                 | `booking_id`, `text`, `category` NULL, `intents` (JSON) NULL, `confidence` NULL, `reason` NULL, `classifier` NULL  |
 | `review_items`   | `id` INTEGER PK; UNIQUE (`entity_type`, `entity_ref`, `reason_code`) | `details`, `status` (`open` \| `resolved`, default `open`)                                                         |
 
 Review items are written with `ON CONFLICT (...) DO UPDATE SET details = excluded.details`: one item per problem, however many runs.
+
+Money is stored as integer cents (`amount_usd_cents INTEGER`): no float anywhere, no sqlite adapters; format as dollars only for display. `payment_events.amount_usd_cents` is nullable so a malformed notice is still stored (`raw_json` keeps the payload) and flagged, instead of failing the whole payments transaction. Columns not marked NULL are `NOT NULL`, except values that can legitimately be missing (`email_norm`, `phone_norm`, `trip_date`). Raw columns (`email_raw`, `amount_raw`) are stored as received, empty string included. The only `CHECK` is on `review_items.status`.
 
 ## 9. Requirements
 
 | ID   | Requirement                         | Acceptance criteria (on the provided files)                                                                                                                                                                                             |
 | ---- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | FR-1 | Load customers without duplicates   | 23 rows → 22 bookings → 19 customers; R-1001/R-1005, R-1002/R-1013, R-1004/R-1021 share a customer                                                                                                                                      |
-| FR-2 | Load bookings, normalized           | R-1007 stored once; R-1009 `trip_date = 2027-05-23`; R-1008 and R-1016 `amount_usd IS NULL`                                                                                                                                             |
+| FR-2 | Load bookings, normalized           | R-1007 stored once; R-1009 `trip_date = 2027-05-23`; R-1008 and R-1016 `amount_usd_cents IS NULL`                                                                                                                                       |
 | FR-3 | Update booking status from payments | `confirmed`: R-1003, R-1005, R-1013, R-1020 · `partially_paid`: R-1018 · `cancelled`: R-1010 · `pending_payment`: R-1006, R-1021                                                                                                        |
 | FR-4 | Never register a payment twice      | 10 rows in `payment_events`; `evt_002` once; `evt_008` outcome `overpayment`                                                                                                                                                            |
 | FR-5 | Flag what doesn't reconcile         | Exactly these 8 non-message items: R-1006 and R-1014 `invalid_email`; R-1008 and R-1016 `invalid_amount`; evt_006 `orphan_payment`; evt_008 `suspected_double_charge`; evt_009 `payment_on_cancelled_booking`; R-1018 `partial_payment` |
