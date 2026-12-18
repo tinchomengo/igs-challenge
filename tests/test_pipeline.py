@@ -1,22 +1,52 @@
 """Acceptance and idempotency on the real input files (spec §9, §10)."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from igs.adapters.classifiers import ClassificationError, KeywordClassifier
 from igs.adapters.db import connect
+from igs.adapters.sources import read_messages
+from igs.domain.models import Category, Classification
 from igs.pipeline import (
     CustomersAndBookingsCounters,
+    MessagesCounters,
     PaymentsCounters,
     run_customers_and_bookings,
+    run_messages,
     run_payments,
 )
 
 INPUT_DIR = Path(__file__).resolve().parents[1] / "data/input"
 BOOKINGS_PATH = INPUT_DIR / "reservas.csv"
 PAYMENTS_PATH = INPUT_DIR / "avisos_de_pago.json"
+MESSAGES_PATH = INPUT_DIR / "mensajes_clientes.csv"
+
+
+class SpyClassifier:
+    """Wraps KeywordClassifier, counts calls and can fail on chosen texts."""
+
+    name = KeywordClassifier.name
+
+    def __init__(self, failing_texts: frozenset[str] = frozenset()) -> None:
+        self._inner = KeywordClassifier()
+        self._failing_texts = failing_texts
+        self.calls = 0
+
+    def classify(self, text: str) -> Classification:
+        self.calls += 1
+        if text in self._failing_texts:
+            raise ClassificationError("simulated failure")
+        return self._inner.classify(text)
+
+
+def _message_text(message_id: str) -> str:
+    return next(
+        m.text for m in read_messages(MESSAGES_PATH) if m.message_id == message_id
+    )
 
 
 @pytest.fixture
@@ -27,11 +57,12 @@ def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def _run_all(
-    conn: sqlite3.Connection,
-) -> tuple[CustomersAndBookingsCounters, PaymentsCounters]:
+    conn: sqlite3.Connection, classifier: SpyClassifier | None = None
+) -> tuple[CustomersAndBookingsCounters, PaymentsCounters, MessagesCounters]:
     return (
         run_customers_and_bookings(conn, BOOKINGS_PATH),
         run_payments(conn, PAYMENTS_PATH),
+        run_messages(conn, MESSAGES_PATH, classifier or SpyClassifier()),
     )
 
 
@@ -53,12 +84,11 @@ def test_customers_and_bookings_counters(conn: sqlite3.Connection) -> None:
         customers_existing=0,
         bookings_upserted=22,
         duplicate_rows=1,
-        flagged=4,
     )
 
 
 def test_payments_counters(conn: sqlite3.Connection) -> None:
-    _, counters = _run_all(conn)
+    _, counters, _ = _run_all(conn)
 
     assert counters == PaymentsCounters(
         events_new=10,
@@ -70,7 +100,6 @@ def test_payments_counters(conn: sqlite3.Connection) -> None:
         rejected=1,
         pending=1,
         unverifiable=0,
-        flagged=4,
     )
 
 
@@ -165,6 +194,7 @@ def test_fr5_flags_exactly_the_non_message_review_items(
 
     items = conn.execute(
         "SELECT entity_type, entity_ref, reason_code FROM review_items"
+        " WHERE entity_type != 'message'"
     ).fetchall()
     assert sorted(items) == [
         ("booking", "R-1006", "invalid_email"),
@@ -191,13 +221,122 @@ def test_customers_and_bookings_rerun_changes_nothing(
     assert second.customers_existing == 19
 
 
+def test_messages_counters(conn: sqlite3.Connection) -> None:
+    *_, counters = _run_all(conn)
+
+    assert counters == MessagesCounters(classified=10, already_classified=0, failed=0)
+    items = conn.execute(
+        "SELECT entity_ref, reason_code FROM review_items WHERE entity_type = 'message'"
+    ).fetchall()
+    assert sorted(items) == [
+        ("M-02", "sensitive_category"),
+        ("M-04", "sensitive_category"),
+        ("M-05", "low_confidence"),
+        ("M-06", "multiple_intents"),
+        ("M-06", "sensitive_category"),
+        ("M-07", "sensitive_category"),
+        ("M-09", "sensitive_category"),
+    ]
+
+
+def test_fr6_every_message_gets_an_enum_category(conn: sqlite3.Connection) -> None:
+    _run_all(conn)
+
+    rows = conn.execute(
+        "SELECT category, intents, confidence, reason, classifier FROM messages"
+    ).fetchall()
+    assert len(rows) == 10
+    for category, intents, confidence, reason, classifier in rows:
+        assert category in set(Category)
+        assert category in json.loads(intents)
+        assert 0 <= confidence <= 1
+        assert reason
+        assert classifier == "keyword"
+
+
+def test_fr7_flags_uncertain_and_sensitive_messages(
+    conn: sqlite3.Connection,
+) -> None:
+    _run_all(conn)
+
+    items = set(
+        conn.execute(
+            "SELECT entity_ref, reason_code FROM review_items"
+            " WHERE entity_type = 'message'"
+        ).fetchall()
+    )
+    assert ("M-06", "multiple_intents") in items
+    for message_id in ["M-02", "M-04", "M-07", "M-09"]:
+        assert (message_id, "sensitive_category") in items
+
+
+def _message_details(conn: sqlite3.Connection, message_id: str) -> str:
+    return str(
+        _scalar(
+            conn,
+            "SELECT details FROM review_items"
+            " WHERE entity_ref = ? AND reason_code = 'sensitive_category'",
+            message_id,
+        )
+    )
+
+
+def test_message_details_carry_booking_context(conn: sqlite3.Connection) -> None:
+    _run_all(conn)
+
+    m04 = _message_details(conn, "M-04")
+    assert "R-1005: source pending_payment, status confirmed" in m04
+    assert "evt_002 applied" in m04
+    m09 = _message_details(conn, "M-09")
+    assert "R-1017: source confirmed" in m09
+    assert "0 payment events" in m09
+
+
+def test_message_details_never_contain_message_text(
+    conn: sqlite3.Connection,
+) -> None:
+    _run_all(conn)
+
+    details = [row[0] for row in conn.execute("SELECT details FROM review_items")]
+    for message in read_messages(MESSAGES_PATH):
+        assert not any(message.text in text for text in details)
+
+
 def test_pipeline_rerun_changes_nothing(conn: sqlite3.Connection) -> None:
-    _, first = _run_all(conn)
+    _, first, _ = _run_all(conn)
     first_dump = list(conn.iterdump())
 
-    _, second = _run_all(conn)
+    spy = SpyClassifier()
+    _, second, messages = _run_all(conn, spy)
 
     assert list(conn.iterdump()) == first_dump
     assert second.events_new == 0
     assert second.events_already_stored == 11
     assert (second.applied, second.overpayment) == (first.applied, first.overpayment)
+    assert spy.calls == 0
+    assert messages == MessagesCounters(classified=0, already_classified=10, failed=0)
+
+
+def test_failed_message_stays_unclassified_and_is_retried(
+    conn: sqlite3.Connection,
+) -> None:
+    failing = SpyClassifier(failing_texts=frozenset({_message_text("M-03")}))
+    *_, first = _run_all(conn, failing)
+
+    assert first == MessagesCounters(classified=9, already_classified=0, failed=1)
+    assert (
+        _scalar(conn, "SELECT category FROM messages WHERE message_id = 'M-03'") is None
+    )
+    assert (
+        _scalar(conn, "SELECT count(*) FROM messages WHERE category IS NOT NULL") == 9
+    )
+
+    retry = SpyClassifier()
+    *_, second = _run_all(conn, retry)
+
+    assert retry.calls == 1
+    assert second == MessagesCounters(classified=1, already_classified=9, failed=0)
+    assert (
+        _scalar(conn, "SELECT category FROM messages WHERE message_id = 'M-03'")
+        == "trip_inquiry"
+    )

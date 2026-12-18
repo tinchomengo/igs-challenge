@@ -38,9 +38,22 @@ class Outcome(StrEnum):
     UNVERIFIABLE = "unverifiable"
 
 
+class Category(StrEnum):
+    """Intent of a customer message."""
+
+    DATE_CHANGE = "date_change"
+    PAYMENT_ISSUE = "payment_issue"
+    CANCELLATION = "cancellation"
+    BOOKING_CHANGE = "booking_change"
+    SALES_INQUIRY = "sales_inquiry"
+    TRIP_INQUIRY = "trip_inquiry"
+    OTHER = "other"
+
+
 class EntityType(StrEnum):
     BOOKING = "booking"
     PAYMENT_EVENT = "payment_event"
+    MESSAGE = "message"
 
 
 class ReasonCode(StrEnum):
@@ -57,6 +70,9 @@ class ReasonCode(StrEnum):
     PARTIAL_PAYMENT = "partial_payment"
     EVENT_ID_CONFLICT = "event_id_conflict"
     INVALID_PROVIDER_STATUS = "invalid_provider_status"
+    LOW_CONFIDENCE = "low_confidence"
+    MULTIPLE_INTENTS = "multiple_intents"
+    SENSITIVE_CATEGORY = "sensitive_category"
 
 
 @dataclass(frozen=True)
@@ -133,3 +149,46 @@ class PreparedBooking:
     booking: Booking
     customer: Customer | None
     flags: tuple[ReviewFlag, ...]
+
+
+@dataclass(frozen=True)
+class MessageRow:
+    """One customer message: English field names, raw values."""
+
+    message_id: str
+    booking_id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Classification:
+    """A classifier's verdict on one message.
+
+    `intents` holds every intent detected; `category` is the main one and is
+    always among them. `reason` is one short English sentence, never the text.
+    """
+
+    category: Category
+    intents: tuple[Category, ...]
+    confidence: float
+    reason: str
+
+
+@dataclass(frozen=True)
+class EventOutcome:
+    """A stored payment event as seen from its booking: amount and outcome."""
+
+    event_id: str
+    amount_usd_cents: int | None
+    outcome: str | None
+
+
+@dataclass(frozen=True)
+class BookingContext:
+    """The ledger facts of one booking, shown to whoever reviews its messages."""
+
+    booking_id: str
+    source_status: str
+    status: str
+    amount_usd_cents: int | None
+    events: tuple[EventOutcome, ...]

@@ -4,19 +4,25 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from igs.adapters.classifiers import ClassificationError, MessageClassifier
 from igs.adapters.db import (
+    count_classified_messages,
     customer_id_by_key,
     insert_customer_if_new,
+    insert_message_if_new,
     insert_payment_event_if_new,
+    list_unclassified_messages,
+    load_booking_context,
     load_bookings,
     load_payment_events,
     payment_event_raw_json,
+    save_classification,
     update_booking_status,
     update_payment_event_outcome,
     upsert_booking,
     upsert_review_item,
 )
-from igs.adapters.sources import read_bookings, read_payment_events
+from igs.adapters.sources import read_bookings, read_messages, read_payment_events
 from igs.domain.bookings import dedupe_rows, prepare_booking
 from igs.domain.models import Outcome, PaymentEvent
 from igs.domain.payments import (
@@ -24,6 +30,7 @@ from igs.domain.payments import (
     prepare_payment_event,
     reconcile,
 )
+from igs.domain.review import describe_booking_context, review_message
 
 
 @dataclass
@@ -32,7 +39,6 @@ class CustomersAndBookingsCounters:
     customers_existing: int = 0
     bookings_upserted: int = 0
     duplicate_rows: int = 0
-    flagged: int = 0
 
 
 @dataclass
@@ -46,7 +52,13 @@ class PaymentsCounters:
     rejected: int = 0
     pending: int = 0
     unverifiable: int = 0
-    flagged: int = 0
+
+
+@dataclass
+class MessagesCounters:
+    classified: int = 0
+    already_classified: int = 0
+    failed: int = 0
 
 
 def run_customers_and_bookings(
@@ -60,7 +72,6 @@ def run_customers_and_bookings(
     with conn:
         for flag in deduped.flags:
             upsert_review_item(conn, flag)
-            counters.flagged += 1
 
         for row in deduped.rows:
             prepared = prepare_booking(row)
@@ -83,7 +94,6 @@ def run_customers_and_bookings(
 
             for flag in prepared.flags:
                 upsert_review_item(conn, flag)
-                counters.flagged += 1
 
     return counters
 
@@ -108,7 +118,6 @@ def run_payments(
             counters.events_already_stored += 1
             if payment_event_raw_json(conn, event.event_id) != event.raw_json:
                 upsert_review_item(conn, event_id_conflict_flag(event.event_id))
-                counters.flagged += 1
 
         events_by_booking: dict[str, list[PaymentEvent]] = {}
         for stored in load_payment_events(conn):
@@ -133,7 +142,47 @@ def run_payments(
                 update_booking_status(conn, booking.booking_id, result.status)
             for flag in result.flags:
                 upsert_review_item(conn, flag)
-                counters.flagged += 1
+
+    return counters
+
+
+def run_messages(
+    conn: sqlite3.Connection,
+    messages_path: str | Path,
+    classifier: MessageClassifier,
+) -> MessagesCounters:
+    """Stage 3 (spec §7.5): classify each new message once, flag what needs a person.
+
+    The classifier is called outside any transaction (it may be a slow network
+    call); each message's classification and review items commit together. A
+    failed message stays unclassified, so the next run retries only that one.
+    """
+    messages = read_messages(messages_path)
+    with conn:
+        for message in messages:
+            insert_message_if_new(conn, message)
+
+    counters = MessagesCounters(already_classified=count_classified_messages(conn))
+    for message in list_unclassified_messages(conn):
+        try:
+            classification = classifier.classify(message.text)
+        except ClassificationError:
+            counters.failed += 1
+            continue
+
+        context = load_booking_context(conn, message.booking_id)
+        flags = review_message(
+            message.message_id,
+            classification,
+            describe_booking_context(message.booking_id, context),
+        )
+        with conn:
+            save_classification(
+                conn, message.message_id, classification, classifier.name
+            )
+            for flag in flags:
+                upsert_review_item(conn, flag)
+        counters.classified += 1
 
     return counters
 
