@@ -10,12 +10,17 @@ from igs.domain.models import (
     BookingContext,
     Classification,
     Customer,
+    EntityType,
     EventOutcome,
     MessageRow,
     Outcome,
     PaymentEvent,
+    ReasonCode,
     ReviewFlag,
 )
+
+TABLES = ("customers", "bookings", "payment_events", "messages", "review_items")
+"""Every table, in pipeline order; the run summary counts their rows."""
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -192,6 +197,34 @@ def upsert_review_item(conn: sqlite3.Connection, flag: ReviewFlag) -> None:
         """,
         (flag.entity_type, flag.entity_ref, flag.reason_code, flag.details),
     )
+
+
+def list_open_review_items(conn: sqlite3.Connection) -> list[ReviewFlag]:
+    """Return the open review items, ordered by reason_code, then entity_ref."""
+    rows = conn.execute(
+        """
+        SELECT entity_type, entity_ref, reason_code, details
+        FROM review_items
+        WHERE status = 'open'
+        ORDER BY reason_code, entity_ref, entity_type
+        """
+    ).fetchall()
+    return [
+        ReviewFlag(
+            EntityType(entity_type), entity_ref, ReasonCode(reason_code), details
+        )
+        for entity_type, entity_ref, reason_code, details in rows
+    ]
+
+
+def count_rows(conn: sqlite3.Connection) -> dict[str, int]:
+    """Return the number of rows in each table, keyed by table name in TABLES order."""
+    counts: dict[str, int] = {}
+    for table in TABLES:
+        # Identifiers can't be bound; `table` only ever comes from TABLES.
+        (count,) = conn.execute(f"SELECT count(*) FROM {table}").fetchone()
+        counts[table] = count
+    return counts
 
 
 def insert_message_if_new(conn: sqlite3.Connection, message: MessageRow) -> bool:

@@ -4,10 +4,12 @@ from pathlib import Path
 from igs.adapters.db import (
     connect,
     count_classified_messages,
+    count_rows,
     customer_id_by_key,
     insert_customer_if_new,
     insert_message_if_new,
     insert_payment_event_if_new,
+    list_open_review_items,
     list_unclassified_messages,
     load_booking_context,
     load_bookings,
@@ -190,6 +192,51 @@ def test_upsert_review_item_keeps_one_row_and_refreshes_details(
     conn.close()
 
     assert rows == [("booking", "R-1", "invalid_amount", "new", "open")]
+
+
+def test_list_open_review_items_skips_resolved_and_orders_by_code_then_ref(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    partial = ReviewFlag(EntityType.BOOKING, "R-2", ReasonCode.PARTIAL_PAYMENT, "p")
+    amount_r3 = ReviewFlag(EntityType.BOOKING, "R-3", ReasonCode.INVALID_AMOUNT, "a3")
+    amount_r1 = ReviewFlag(EntityType.BOOKING, "R-1", ReasonCode.INVALID_AMOUNT, "a1")
+    resolved = ReviewFlag(EntityType.BOOKING, "R-4", ReasonCode.INVALID_EMAIL, "e")
+    for flag in (partial, amount_r3, amount_r1, resolved):
+        upsert_review_item(conn, flag)
+    conn.execute("UPDATE review_items SET status = 'resolved' WHERE entity_ref = 'R-4'")
+
+    items = list_open_review_items(conn)
+    conn.close()
+
+    assert items == [amount_r1, amount_r3, partial]
+
+
+def test_count_rows_counts_every_table(tmp_path: Path) -> None:
+    conn = connect(_db_path(tmp_path))
+    empty = count_rows(conn)
+    upsert_booking(conn, BOOKING, None)
+    insert_payment_event_if_new(conn, EVENT)
+    insert_payment_event_if_new(conn, replace(EVENT, event_id="evt_2"))
+
+    counts = count_rows(conn)
+    conn.close()
+
+    assert list(empty) == [
+        "customers",
+        "bookings",
+        "payment_events",
+        "messages",
+        "review_items",
+    ]
+    assert set(empty.values()) == {0}
+    assert counts == {
+        "customers": 0,
+        "bookings": 1,
+        "payment_events": 2,
+        "messages": 0,
+        "review_items": 0,
+    }
 
 
 MESSAGE = MessageRow(message_id="M-1", booking_id="R-1", text="Quiero cancelar.")
