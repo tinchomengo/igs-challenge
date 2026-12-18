@@ -29,6 +29,7 @@ def run_customers_and_bookings(
     """Stage 1 (spec §7.3): load customers and bookings, flag bad data."""
     deduped = dedupe_rows(read_bookings(bookings_path))
     counters = CustomersAndBookingsCounters(duplicate_rows=deduped.duplicate_rows)
+    counted_keys: set[str] = set()
 
     with conn:
         for flag in deduped.flags:
@@ -39,11 +40,17 @@ def run_customers_and_bookings(
             prepared = prepare_booking(row)
             customer_id = None
             if prepared.customer is not None:
-                if insert_customer_if_new(conn, prepared.customer):
-                    counters.customers_inserted += 1
-                else:
-                    counters.customers_existing += 1
-                customer_id = customer_id_by_key(conn, prepared.customer.dedup_key)
+                dedup_key = prepared.customer.dedup_key
+                is_inserted = insert_customer_if_new(conn, prepared.customer)
+                # Count each distinct customer once per run: inserted the first
+                # time its key is written, existing if it was stored before.
+                if dedup_key not in counted_keys:
+                    counted_keys.add(dedup_key)
+                    if is_inserted:
+                        counters.customers_inserted += 1
+                    else:
+                        counters.customers_existing += 1
+                customer_id = customer_id_by_key(conn, dedup_key)
 
             upsert_booking(conn, prepared.booking, customer_id)
             counters.bookings_upserted += 1

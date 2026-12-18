@@ -28,6 +28,7 @@ def test_main_reset_starts_from_an_empty_database(
 
     output = capsys.readouterr().out
     assert output.count("customers_inserted: 19") == 2
+    assert output.count("customers_existing: 0") == 2
 
 
 def test_main_without_reset_inserts_nothing_on_rerun(
@@ -42,4 +43,6 @@ def test_main_without_reset_inserts_nothing_on_rerun(
     capsys.readouterr()
     cli.main([])
 
-    assert "customers_inserted: 0" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "customers_inserted: 0" in output
+    assert "customers_existing: 19" in output

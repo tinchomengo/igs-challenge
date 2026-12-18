@@ -34,7 +34,7 @@ def test_customers_and_bookings_counters(conn: sqlite3.Connection) -> None:
 
     assert counters == CustomersAndBookingsCounters(
         customers_inserted=19,
-        customers_existing=3,
+        customers_existing=0,
         bookings_upserted=22,
         duplicate_rows=1,
         flagged=4,
@@ -100,4 +100,4 @@ def test_customers_and_bookings_rerun_changes_nothing(
 
     assert list(conn.iterdump()) == first_dump
     assert second.customers_inserted == 0
-    assert second.customers_existing == 22
+    assert second.customers_existing == 19
