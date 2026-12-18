@@ -28,7 +28,7 @@ Build a CLI program that (1) loads customers from bookings into a simulated CRM 
 ## 3. Git flow and CI
 
 - **Branches:** `main` (released versions only) and `develop` (integration). One branch per Jira item, cut from `develop`: `feat/` for stories, `chore/` or `docs/` for tasks (`docs/naming.md` §5).
-- **Item PRs:** branch → `develop`, squash merge, only with CI green. One commit per item on `develop`, titled per `docs/naming.md` §5.
+- **Item PRs:** branch → `develop`, squash merge, only with CI green. One commit per item on `develop`, titled per `docs/naming.md` §5. Claude Code commits and pushes the branch, then stops; the human opens every PR in the GitHub UI (base `develop`, the default branch is `main`) and merges it. No `gh` CLI.
 - **Release PRs:** `develop` → `main`, merge commit. The PR body lists the stories shipped and pastes the output of two consecutive runs.
 - **Direct pushes:** only IGS-1 (no CI exists yet). After that, never push to `develop` or `main`.
 - **PR template** (`.github/pull_request_template.md`): What changes · Why · How to test · Closes IGS-n.
@@ -63,12 +63,12 @@ Claude Code reads `AGENTS.md` natively when no `CLAUDE.md` exists (v2.1.277+). N
 
 **`.claude/settings.json`:**
 
-| Entry           | Config                                                                                                       | Purpose                                                            |
-| --------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| Format and lint | `PostToolUse`, matcher `Edit\|Write`: `ruff format` + `ruff check --fix` on the edited file                  | Errors go back to Claude immediately                               |
-| Test gate       | `Stop`: `uv run pytest -q -x`; exit 2 on failure; skip when `stop_hook_active` is true                       | Claude can't declare done with red tests; the guard prevents loops |
-| Allow           | `Bash(uv run *)`, `Bash(git status)`, `Bash(git diff *)`, `Bash(git log *)`, `Bash(gh pr create *)`          | Fewer prompts for routine work                                     |
-| Deny            | `Read(./.env)`, `Edit(./.env)`, `Edit(./data/input/**)`, `Bash(git push * main)`, `Bash(git push * develop)` | Protects secrets, inputs and protected branches                    |
+| Entry           | Config                                                                                                               | Purpose                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Format and lint | `PostToolUse`, matcher `Edit\|Write`: `ruff format` + `ruff check --fix` on the edited file                          | Errors go back to Claude immediately                                         |
+| Test gate       | `Stop`: `uv run pytest -q -x`; exit 2 on failure; skip when `stop_hook_active` is true                               | Claude can't declare done with red tests; the guard prevents loops           |
+| Allow           | `Bash(uv run *)`, `Bash(git status)`, `Bash(git diff *)`, `Bash(git log *)`, `Bash(git add *)`, `Bash(git commit *)` | Fewer prompts for routine, local-only work; `git push` still asks every time |
+| Deny            | `Read(./.env)`, `Edit(./.env)`, `Edit(./data/input/**)`, `Bash(git push * main)`, `Bash(git push * develop)`         | Protects secrets, inputs and protected branches                              |
 
 ## 5. Folder structure
 
