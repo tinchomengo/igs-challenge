@@ -1,4 +1,12 @@
 import argparse
+from dataclasses import asdict
+from pathlib import Path
+
+from igs.adapters.db import connect
+from igs.pipeline import run_customers_and_bookings
+
+DB_PATH = Path("var/app.db")
+BOOKINGS_PATH = Path("data/input/reservas.csv")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,6 +28,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    build_parser().parse_args(argv)
-    print("pipeline not implemented yet")
+    args = build_parser().parse_args(argv)
+    if args.reset:
+        DB_PATH.unlink(missing_ok=True)
+
+    conn = connect(DB_PATH)
+    try:
+        counters = run_customers_and_bookings(conn, BOOKINGS_PATH)
+    finally:
+        conn.close()
+
+    print("customers and bookings")
+    for name, value in asdict(counters).items():
+        print(f"  {name}: {value}")
     return 0
