@@ -63,12 +63,12 @@ Claude Code reads `AGENTS.md` natively when no `CLAUDE.md` exists (v2.1.277+). N
 
 **`.claude/settings.json`:**
 
-| Entry           | Config                                                                                                               | Purpose                                                                      |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Format and lint | `PostToolUse`, matcher `Edit\|Write`: `ruff format` + `ruff check --fix` on the edited file                          | Errors go back to Claude immediately                                         |
-| Test gate       | `Stop`: `uv run pytest -q -x`; exit 2 on failure; skip when `stop_hook_active` is true                               | Claude can't declare done with red tests; the guard prevents loops           |
-| Allow           | `Bash(uv run *)`, `Bash(git status)`, `Bash(git diff *)`, `Bash(git log *)`, `Bash(git add *)`, `Bash(git commit *)` | Fewer prompts for routine, local-only work; `git push` still asks every time |
-| Deny            | `Read(./.env)`, `Edit(./.env)`, `Edit(./data/input/**)`, `Bash(git push * main)`, `Bash(git push * develop)`         | Protects secrets, inputs and protected branches                              |
+| Entry           | Config                                                                                                                                     | Purpose                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Format and lint | `PostToolUse`, matcher `Edit\|Write`: `ruff format` + `ruff check --fix` on the edited file                                                | Errors go back to Claude immediately                                         |
+| Test gate       | `Stop`: `uv run pytest -q -x`; exit 2 on failure; skip when `stop_hook_active` is true                                                     | Claude can't declare done with red tests; the guard prevents loops           |
+| Allow           | `Bash(uv run *)`, `Bash(git status)`, `Bash(git status *)`, `Bash(git diff *)`, `Bash(git log *)`, `Bash(git add *)`, `Bash(git commit *)` | Fewer prompts for routine, local-only work; `git push` still asks every time |
+| Deny            | `Read(./.env)`, `Edit(./.env)`, `Edit(./data/input/**)`, `Bash(git push * main)`, `Bash(git push * develop)`                               | Protects secrets, inputs and protected branches                              |
 
 ## 5. Folder structure
 
@@ -81,6 +81,7 @@ igs-challenge/
 ├── .gitignore                    # caches, .venv, var/, .env, .claude/settings.local.json
 ├── .env.example                  # LLM_API_KEY, LLM_BASE_URL, LLM_MODEL + provider examples
 ├── .claude/settings.json
+├── .claude/hooks/                # post_edit_ruff.py, stop_pytest.py (stdlib only)
 ├── .github/
 │   ├── workflows/ci.yml
 │   └── pull_request_template.md
