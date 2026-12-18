@@ -1,0 +1,11 @@
+mensaje_id,reserva_id,mensaje
+M-01,R-1001,"Hola! ¿Se puede pasar mi viaje a Madrid un día antes? Me sale más barato el vuelo el 27."
+M-02,R-1006,"Intenté pagar con la tarjeta y me la rechazó, ¿me pasan otro medio de pago?"
+M-03,R-1004,"¿El paquete del maratón incluye el traslado desde el hotel a la largada?"
+M-04,R-1005,"Me llegaron dos cobros iguales en el resumen de la tarjeta por la final de la NBA. ¿Me pueden revisar?"
+M-05,R-1011,"Buenas, ¿qué onda Berlín en septiembre? jaja"
+M-06,R-1015,"Necesito cambiar el nombre del acompañante y además saber si puedo pagar el saldo en cuotas."
+M-07,R-1009,"Quiero cancelar."
+M-08,R-1012,"¿A qué hora conviene llegar al estadio el día del partido?"
+M-09,R-1017,"Pagué hace una semana y sigo viendo la reserva como pendiente."
+M-10,R-1022,"Hola, quería saber si hay lugar para un amigo más en el mismo viaje."

@@ -1,0 +1,143 @@
+"""The pipeline stages: read inputs, apply domain rules, write in one transaction."""
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from igs.adapters.db import (
+    customer_id_by_key,
+    insert_customer_if_new,
+    insert_payment_event_if_new,
+    load_bookings,
+    load_payment_events,
+    payment_event_raw_json,
+    update_booking_status,
+    update_payment_event_outcome,
+    upsert_booking,
+    upsert_review_item,
+)
+from igs.adapters.sources import read_bookings, read_payment_events
+from igs.domain.bookings import dedupe_rows, prepare_booking
+from igs.domain.models import Outcome, PaymentEvent
+from igs.domain.payments import (
+    event_id_conflict_flag,
+    prepare_payment_event,
+    reconcile,
+)
+
+
+@dataclass
+class CustomersAndBookingsCounters:
+    customers_inserted: int = 0
+    customers_existing: int = 0
+    bookings_upserted: int = 0
+    duplicate_rows: int = 0
+    flagged: int = 0
+
+
+@dataclass
+class PaymentsCounters:
+    events_new: int = 0
+    events_already_stored: int = 0
+    applied: int = 0
+    overpayment: int = 0
+    orphan: int = 0
+    on_cancelled: int = 0
+    rejected: int = 0
+    pending: int = 0
+    unverifiable: int = 0
+    flagged: int = 0
+
+
+def run_customers_and_bookings(
+    conn: sqlite3.Connection, bookings_path: str | Path
+) -> CustomersAndBookingsCounters:
+    """Stage 1 (spec §7.3): load customers and bookings, flag bad data."""
+    deduped = dedupe_rows(read_bookings(bookings_path))
+    counters = CustomersAndBookingsCounters(duplicate_rows=deduped.duplicate_rows)
+    counted_keys: set[str] = set()
+
+    with conn:
+        for flag in deduped.flags:
+            upsert_review_item(conn, flag)
+            counters.flagged += 1
+
+        for row in deduped.rows:
+            prepared = prepare_booking(row)
+            customer_id = None
+            if prepared.customer is not None:
+                dedup_key = prepared.customer.dedup_key
+                is_inserted = insert_customer_if_new(conn, prepared.customer)
+                # Count each distinct customer once per run: inserted the first
+                # time its key is written, existing if it was stored before.
+                if dedup_key not in counted_keys:
+                    counted_keys.add(dedup_key)
+                    if is_inserted:
+                        counters.customers_inserted += 1
+                    else:
+                        counters.customers_existing += 1
+                customer_id = customer_id_by_key(conn, dedup_key)
+
+            upsert_booking(conn, prepared.booking, customer_id)
+            counters.bookings_upserted += 1
+
+            for flag in prepared.flags:
+                upsert_review_item(conn, flag)
+                counters.flagged += 1
+
+    return counters
+
+
+def run_payments(
+    conn: sqlite3.Connection, payments_path: str | Path
+) -> PaymentsCounters:
+    """Stage 2 (spec §7.4): store events once, then reconcile from all of them.
+
+    Events are facts and are only inserted. Outcomes and booking statuses are
+    derived state: recomputed for every booking and every orphan booking_id on
+    each run, then written in place, so re-runs and late corrections converge.
+    """
+    events = [prepare_payment_event(row) for row in read_payment_events(payments_path)]
+    counters = PaymentsCounters()
+
+    with conn:
+        for event in events:
+            if insert_payment_event_if_new(conn, event):
+                counters.events_new += 1
+                continue
+            counters.events_already_stored += 1
+            if payment_event_raw_json(conn, event.event_id) != event.raw_json:
+                upsert_review_item(conn, event_id_conflict_flag(event.event_id))
+                counters.flagged += 1
+
+        events_by_booking: dict[str, list[PaymentEvent]] = {}
+        for stored in load_payment_events(conn):
+            events_by_booking.setdefault(stored.booking_id, []).append(stored)
+
+        bookings = load_bookings(conn)
+        known_ids = {booking.booking_id for booking in bookings}
+        groups = [
+            (booking, events_by_booking.get(booking.booking_id, []))
+            for booking in bookings
+        ] + [
+            (None, events_by_booking[booking_id])
+            for booking_id in sorted(events_by_booking.keys() - known_ids)
+        ]
+
+        for booking, booking_events in groups:
+            result = reconcile(booking, booking_events)
+            for event_id, outcome in result.outcomes.items():
+                update_payment_event_outcome(conn, event_id, outcome)
+                _count_outcome(counters, outcome)
+            if booking is not None and result.status is not None:
+                update_booking_status(conn, booking.booking_id, result.status)
+            for flag in result.flags:
+                upsert_review_item(conn, flag)
+                counters.flagged += 1
+
+    return counters
+
+
+def _count_outcome(counters: PaymentsCounters, outcome: Outcome) -> None:
+    """Counter fields are named after the Outcome values."""
+    setattr(counters, outcome.value, getattr(counters, outcome.value) + 1)

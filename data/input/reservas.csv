@@ -1,0 +1,24 @@
+reserva_id,nombre,email,telefono,viaje,fecha_viaje,monto_usd,estado
+R-1001,Lucas Fernández,lucas.fernandez@gmail.com,+54 9 11 5555-1201,Final Champions League 2027 - Madrid,2027-05-29,4200,confirmada
+R-1002,Martina Gómez,martina.gomez@hotmail.com,+54 9 11 5555-1202,Roland Garros 2027 - París,2027-06-03,3100,confirmada
+R-1003,Diego Herrera,diego.herrera@gmail.com,+54 9 351 555-1203,Gran Premio de Mónaco F1 2027,2027-05-23,5800,pendiente_pago
+R-1004,Sofía Ruiz,sofia.ruiz@yahoo.com,+54 9 11 5555-1204,Maratón de Nueva York 2027,2027-11-07,2650,confirmada
+R-1005,lucas fernandez,Lucas.Fernandez@Gmail.com ,+54 9 11 5555-1201,Final NBA 2027 - Partido 1,2027-06-04,3900,pendiente_pago
+R-1006,Valentina Torres,,+54 9 11 5555-1206,Wimbledon 2027 - Londres,2027-07-05,3400,pendiente_pago
+R-1007,Joaquín Pérez,joaquin.perez@gmail.com,+54 9 261 555-1207,Final Champions League 2027 - Madrid,2027-05-29,4200,confirmada
+R-1008,Camila Díaz,camila.diaz@gmail.com,+54 9 11 5555-1208,Super Bowl LXII,2028-02-13,-6100,pendiente_pago
+R-1009,Tomás Álvarez,tomas.alvarez@outlook.com,+54 9 11 5555-1209,Gran Premio de Mónaco F1 2027,23/05/2027,5800,confirmada
+R-1010,Florencia Romero,florencia.romero@gmail.com,+54 9 341 555-1210,Roland Garros 2027 - París,2027-06-03,3100,cancelada
+R-1011,Nicolás Sosa,nicolas.sosa@gmail.com,+54 9 11 5555-1211,Maratón de Berlín 2027,2027-09-26,2400,confirmada
+R-1012,Agustina Medina,agustina.medina@gmail.com,+54 9 11 5555-1212,Final NBA 2027 - Partido 1,2027-06-04,3900,confirmada
+R-1013,Martina Gomez,MARTINA.GOMEZ@HOTMAIL.COM,+54 9 11 5555-1202,Wimbledon 2027 - Londres,2027-07-05,3400,pendiente_pago
+R-1014,Federico Castro,federico.castro@gmail,+54 9 11 5555-1214,Maratón de Nueva York 2027,2027-11-07,2650,pendiente_pago
+R-1015,Julieta Ortiz,julieta.ortiz@gmail.com,+54 9 223 555-1215,Super Bowl LXII,2028-02-13,6100,confirmada
+R-1016,Santiago Molina,santiago.molina@gmail.com,+54 9 11 5555-1216,Gran Premio de Mónaco F1 2027,2027-05-23,,pendiente_pago
+R-1017,Paula Vargas,paula.vargas@gmail.com,+54 9 11 5555-1217,Final Champions League 2027 - Madrid,2027-05-29,4200,confirmada
+R-1018,Matías Rojas,matias.rojas@gmail.com,+54 9 11 5555-1218,Maratón de Berlín 2027,2027-09-26,2400,pendiente_pago
+R-1007,Joaquín Pérez,joaquin.perez@gmail.com,+54 9 261 555-1207,Final Champions League 2027 - Madrid,2027-05-29,4200,confirmada
+R-1019,Carolina Benítez,carolina.benitez@gmail.com,+54 9 11 5555-1219,Roland Garros 2027 - París,2027-06-03,3100,confirmada
+R-1020,Ignacio Silva,ignacio.silva@gmail.com,+54 9 11 5555-1220,Wimbledon 2027 - Londres,2027-07-05,3400,pendiente_pago
+R-1021,Sofía Ruiz,sofia.ruiz@yahoo.com,+54 9 11 5555-1204,Maratón de Berlín 2027,2027-09-26,2400,pendiente_pago
+R-1022,Emiliano Acosta,emiliano.acosta@gmail.com,+54 9 11 5555-1222,Final NBA 2027 - Partido 1,2027-06-04,3900,confirmada
