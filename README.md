@@ -1,6 +1,7 @@
 # IGS challenge: bookings, payments and messages pipeline
 
 A CLI that loads bookings into a simulated CRM (SQLite), reconciles payment events against them and triages customer messages with an LLM, sending anything uncertain or sensitive to a human review queue. Running it twice in a row changes nothing.
+
 Full design: [docs/spec.md](docs/spec.md).
 
 ## 1. What it does and how to run it
@@ -111,9 +112,9 @@ Checked by `test_fr4_never_registers_a_payment_twice` and `test_pipeline_rerun_c
 ## 5. How I validate code as the only engineer
 
 ```
-work item (IGS-n) → branch from develop (feat/, chore/, docs/) → one commit → PR into develop
+work item (IGS-n) → branch from develop (feat/, chore/, docs/) → PR into develop
   → CI: quality (ruff check, ruff format --check, mypy strict) + tests (pytest)
-  → squash into develop → release PR develop → main (merge commit)
+  → squash into develop (one commit per item) → release PR develop → main (merge commit)
 ```
 
 - The `tests` job includes the run-twice idempotency test on the real input files, plus acceptance tests for every requirement.
@@ -142,5 +143,5 @@ uv run pytest
 - **Claude Code in Plan Mode,** one work item at a time, from [docs/spec.md](docs/spec.md) and [AGENTS.md](AGENTS.md) (architecture rules, invariants, git flow).
 - **Hooks** in `.claude/settings.json`: ruff on every edited file, and a pytest gate when the agent stops, so it can't declare done with red tests.
 - **Permission rules:** deny reading or editing `.env`, editing `data/input/`, and pushing to `main` or `develop`.
-- **Review:** I reviewed every plan before any code was written and every PR before merging.
+- **Review:** a separate Claude conversation acted as a senior reviewer of the spec, every plan and every PR (for example, it proposed the overpayment rule instead of a time window, integer cents, and checking sensitivity on every intent). I made the final call on every change, and reviewed and merged every PR myself.
 - **The real LLM run** used Groq's free tier (`openai/gpt-oss-120b`) through its OpenAI-compatible API.
