@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from importlib.resources import files
 from pathlib import Path
 
@@ -187,16 +188,57 @@ def update_booking_status(
 
 
 def upsert_review_item(conn: sqlite3.Connection, flag: ReviewFlag) -> None:
-    """Insert one review item per problem; on repeat only refresh its details."""
+    """Insert one review item per problem; on repeat refresh its details.
+
+    A raised item that was auto-closed reopens. A resolved item stays resolved:
+    the program never overrides a person's decision.
+    """
     conn.execute(
         """
         INSERT INTO review_items (entity_type, entity_ref, reason_code, details)
         VALUES (?, ?, ?, ?)
         ON CONFLICT (entity_type, entity_ref, reason_code) DO UPDATE SET
-            details = excluded.details
+            details = excluded.details,
+            status = CASE
+                WHEN review_items.status = 'auto_closed' THEN 'open'
+                ELSE review_items.status
+            END
         """,
         (flag.entity_type, flag.entity_ref, flag.reason_code, flag.details),
     )
+
+
+def auto_close_review_items(
+    conn: sqlite3.Connection,
+    reason_codes: frozenset[ReasonCode],
+    raised: Iterable[ReviewFlag],
+) -> int:
+    """Auto-close open items with these codes that weren't raised; return how many.
+
+    Only `open` items change: resolved and already auto-closed items are left as is.
+    """
+    raised_keys = {(f.entity_type, f.entity_ref, f.reason_code) for f in raised}
+    codes = sorted(reason_codes)
+    # Placeholders only, one per code; the codes themselves are bound.
+    placeholders = ", ".join("?" for _ in codes)
+    rows = conn.execute(
+        f"""
+        SELECT id, entity_type, entity_ref, reason_code
+        FROM review_items
+        WHERE status = 'open' AND reason_code IN ({placeholders})
+        ORDER BY id
+        """,
+        codes,
+    ).fetchall()
+    stale = [
+        (item_id,)
+        for item_id, entity_type, entity_ref, reason_code in rows
+        if (entity_type, entity_ref, reason_code) not in raised_keys
+    ]
+    conn.executemany(
+        "UPDATE review_items SET status = 'auto_closed' WHERE id = ?", stale
+    )
+    return len(stale)
 
 
 def list_open_review_items(conn: sqlite3.Connection) -> list[ReviewFlag]:

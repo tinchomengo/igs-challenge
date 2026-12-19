@@ -1,7 +1,11 @@
+import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from igs.adapters.db import (
+    auto_close_review_items,
     connect,
     count_classified_messages,
     count_rows,
@@ -194,6 +198,84 @@ def test_upsert_review_item_keeps_one_row_and_refreshes_details(
     assert rows == [("booking", "R-1", "invalid_amount", "new", "open")]
 
 
+def _statuses(conn: sqlite3.Connection) -> dict[str, str]:
+    """Review item status keyed by entity_ref."""
+    return dict(conn.execute("SELECT entity_ref, status FROM review_items"))
+
+
+def test_upsert_review_item_reopens_auto_closed_and_keeps_resolved(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    auto = ReviewFlag(EntityType.BOOKING, "R-1", ReasonCode.INVALID_AMOUNT, "old")
+    resolved = ReviewFlag(EntityType.BOOKING, "R-2", ReasonCode.INVALID_AMOUNT, "old")
+    still_open = ReviewFlag(EntityType.BOOKING, "R-3", ReasonCode.INVALID_AMOUNT, "o")
+    for flag in (auto, resolved, still_open):
+        upsert_review_item(conn, flag)
+    conn.execute(
+        "UPDATE review_items SET status = 'auto_closed' WHERE entity_ref = 'R-1'"
+    )
+    conn.execute("UPDATE review_items SET status = 'resolved' WHERE entity_ref = 'R-2'")
+
+    for flag in (auto, resolved, still_open):
+        upsert_review_item(conn, replace(flag, details="new"))
+    statuses = _statuses(conn)
+    details = {d for (d,) in conn.execute("SELECT details FROM review_items")}
+    conn.close()
+
+    assert statuses == {"R-1": "open", "R-2": "resolved", "R-3": "open"}
+    assert details == {"new"}
+
+
+def test_auto_close_review_items_closes_only_open_unraised_items_of_given_codes(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    raised = ReviewFlag(EntityType.BOOKING, "R-1", ReasonCode.INVALID_AMOUNT, "a")
+    stale = ReviewFlag(EntityType.BOOKING, "R-2", ReasonCode.INVALID_AMOUNT, "a")
+    other_code = ReviewFlag(EntityType.BOOKING, "R-3", ReasonCode.INVALID_EMAIL, "e")
+    resolved = ReviewFlag(EntityType.BOOKING, "R-4", ReasonCode.INVALID_AMOUNT, "a")
+    closed = ReviewFlag(EntityType.BOOKING, "R-5", ReasonCode.INVALID_AMOUNT, "a")
+    for flag in (raised, stale, other_code, resolved, closed):
+        upsert_review_item(conn, flag)
+    conn.execute("UPDATE review_items SET status = 'resolved' WHERE entity_ref = 'R-4'")
+    conn.execute(
+        "UPDATE review_items SET status = 'auto_closed' WHERE entity_ref = 'R-5'"
+    )
+
+    count = auto_close_review_items(
+        conn, frozenset({ReasonCode.INVALID_AMOUNT}), [raised]
+    )
+    again = auto_close_review_items(
+        conn, frozenset({ReasonCode.INVALID_AMOUNT}), [raised]
+    )
+    statuses = _statuses(conn)
+    conn.close()
+
+    assert (count, again) == (1, 0)
+    assert statuses == {
+        "R-1": "open",
+        "R-2": "auto_closed",
+        "R-3": "open",
+        "R-4": "resolved",
+        "R-5": "auto_closed",
+    }
+
+
+def test_connect_accepts_auto_closed_status_and_rejects_unknown(
+    tmp_path: Path,
+) -> None:
+    conn = connect(_db_path(tmp_path))
+    upsert_review_item(
+        conn, ReviewFlag(EntityType.BOOKING, "R-1", ReasonCode.INVALID_AMOUNT, "a")
+    )
+
+    conn.execute("UPDATE review_items SET status = 'auto_closed'")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE review_items SET status = 'closed'")
+    conn.close()
+
+
 def test_list_open_review_items_skips_resolved_and_orders_by_code_then_ref(
     tmp_path: Path,
 ) -> None:
@@ -202,9 +284,13 @@ def test_list_open_review_items_skips_resolved_and_orders_by_code_then_ref(
     amount_r3 = ReviewFlag(EntityType.BOOKING, "R-3", ReasonCode.INVALID_AMOUNT, "a3")
     amount_r1 = ReviewFlag(EntityType.BOOKING, "R-1", ReasonCode.INVALID_AMOUNT, "a1")
     resolved = ReviewFlag(EntityType.BOOKING, "R-4", ReasonCode.INVALID_EMAIL, "e")
-    for flag in (partial, amount_r3, amount_r1, resolved):
+    closed = ReviewFlag(EntityType.BOOKING, "R-5", ReasonCode.INVALID_EMAIL, "e")
+    for flag in (partial, amount_r3, amount_r1, resolved, closed):
         upsert_review_item(conn, flag)
     conn.execute("UPDATE review_items SET status = 'resolved' WHERE entity_ref = 'R-4'")
+    conn.execute(
+        "UPDATE review_items SET status = 'auto_closed' WHERE entity_ref = 'R-5'"
+    )
 
     items = list_open_review_items(conn)
     conn.close()
