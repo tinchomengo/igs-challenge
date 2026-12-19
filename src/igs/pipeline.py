@@ -215,3 +215,4 @@ def run_messages(
 def _count_outcome(counters: PaymentsCounters, outcome: Outcome) -> None:
     """Counter fields are named after the Outcome values."""
     setattr(counters, outcome.value, getattr(counters, outcome.value) + 1)
+# CI demo: this PR will be closed without merging.
