@@ -18,6 +18,9 @@ from igs.domain.models import (
 from igs.domain.normalize import normalize_amount
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+SECONDS_PER_MINUTE = 60
+SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE
+SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR
 
 
 @dataclass(frozen=True)
@@ -218,9 +221,28 @@ def _gap(earlier: PaymentEvent, later: PaymentEvent) -> str:
     end = _parse_timestamp(later.occurred_at)
     if start is None or end is None:
         return "time gap unknown"
-    seconds = int((end - start).total_seconds())
-    unit = "second" if seconds == 1 else "seconds"
-    return f"{seconds} {unit} earlier"
+    return f"{_format_duration(int((end - start).total_seconds()))} earlier"
+
+
+def _format_duration(seconds: int) -> str:
+    """Largest readable unit, truncated: under 120 s in seconds, under 2 h in
+    minutes, under 2 days in hours, otherwise days and hours (zero hours omitted).
+    """
+    if seconds < 2 * SECONDS_PER_MINUTE:
+        return _count(seconds, "second")
+    if seconds < 2 * SECONDS_PER_HOUR:
+        return _count(seconds // SECONDS_PER_MINUTE, "minute")
+    if seconds < 2 * SECONDS_PER_DAY:
+        return _count(seconds // SECONDS_PER_HOUR, "hour")
+    days, rest = divmod(seconds, SECONDS_PER_DAY)
+    hours = rest // SECONDS_PER_HOUR
+    if hours == 0:
+        return _count(days, "day")
+    return f"{_count(days, 'day')} {_count(hours, 'hour')}"
+
+
+def _count(n: int, unit: str) -> str:
+    return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
 
 
 def _partial_payment_flag(booking: Booking, paid: int) -> ReviewFlag:

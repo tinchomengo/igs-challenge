@@ -1,5 +1,8 @@
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+
+import pytest
 
 from igs.domain.models import (
     Booking,
@@ -150,6 +153,38 @@ def test_reconcile_flags_single_payment_above_amount() -> None:
     assert result.outcomes == {"evt_1": Outcome.OVERPAYMENT}
     (flag,) = result.flags
     assert "nothing applied yet" in flag.details
+
+
+def _double_charge_details(gap_seconds: int) -> str:
+    start = datetime(2026, 12, 11, 12, 30, tzinfo=UTC)
+    end = start + timedelta(seconds=gap_seconds)
+    first = _event("evt_a", occurred_at=start.isoformat())
+    second = _event("evt_b", occurred_at=end.isoformat())
+    (flag,) = reconcile(BOOKING, [first, second]).flags
+    return flag.details
+
+
+@pytest.mark.parametrize(
+    ("gap_seconds", "expected"),
+    [
+        (70, "70 seconds"),
+        (1, "1 second"),
+        (119, "119 seconds"),
+        (120, "2 minutes"),
+        (7199, "119 minutes"),
+        (7200, "2 hours"),
+        (172799, "47 hours"),
+        (172800, "2 days"),
+        (172800 + 3600, "2 days 1 hour"),
+        (327469, "3 days 18 hours"),
+    ],
+)
+def test_reconcile_shows_double_charge_gap_in_readable_units(
+    gap_seconds: int, expected: str
+) -> None:
+    details = _double_charge_details(gap_seconds)
+
+    assert f"applied evt_a, {expected} earlier;" in details
 
 
 def test_reconcile_applies_valid_payment() -> None:
