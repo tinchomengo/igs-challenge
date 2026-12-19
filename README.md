@@ -6,21 +6,15 @@ Full design: [docs/spec.md](docs/spec.md).
 
 ## 1. What it does and how to run it
 
-**Prerequisite:** [uv](https://docs.astral.sh/uv/) only. It installs Python 3.13 from `.python-version`.
+**Prerequisite:** [uv](https://docs.astral.sh/uv/) only. Everything else (proving a re-run changes nothing, LLM providers, the CI checks, breaking the input on purpose, troubleshooting) is in [QUICKSTART.md](QUICKSTART.md).
 
 ```bash
 uv sync                                   # install from uv.lock
 uv run python main.py --offline           # keyword classifier, no API key
-uv run python main.py --offline --reset   # delete var/app.db first (also works without --offline)
+uv run --env-file .env python main.py     # LLM classifier
 ```
 
-A database created before auto-close (IGS-13) has the old `status` CHECK: run with `--reset` once.
-
-**With an LLM:** create `.env` from `.env.example` and set `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`. Any OpenAI-compatible endpoint whose model supports tool calling works; for example Groq: `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=openai/gpt-oss-120b`. Then:
-
-```bash
-uv run --env-file .env python main.py
-```
+The LLM run needs a `.env` with `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`; see [QUICKSTART.md](QUICKSTART.md) (including `--reset` to switch between offline and LLM classifications).
 
 Each run prints one counter table per stage, a `Database` table (rows per table before and after, and the difference) and the open review queue grouped by reason code. The second run in a row looks like this:
 
