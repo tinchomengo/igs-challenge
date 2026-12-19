@@ -45,12 +45,21 @@ def _row_cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("│").split("│")]
 
 
+def _all_cells(output: str, label: str) -> list[list[str]]:
+    """The cells of every table row whose first cell is `label`, in output order."""
+    return [
+        _row_cells(line)
+        for line in output.splitlines()
+        if line.startswith("│") and _row_cells(line)[0] == label
+    ]
+
+
 def _cells(output: str, label: str) -> list[str]:
-    """The cells of the table row whose first cell is `label`."""
-    for line in output.splitlines():
-        if line.startswith("│") and _row_cells(line)[0] == label:
-            return _row_cells(line)
-    raise AssertionError(f"no row {label!r}")
+    """The cells of the first table row whose first cell is `label`."""
+    rows = _all_cells(output, label)
+    if not rows:
+        raise AssertionError(f"no row {label!r}")
+    return rows[0]
 
 
 def _queue_section(output: str) -> str:
@@ -124,6 +133,11 @@ def test_main_rerun_shows_zero_difference_and_same_queue(db_path: Path) -> None:
     assert _cells(second, "events_new") == ["events_new", "0"]
     assert _cells(second, "classified") == ["classified", "0"]
     assert _queue_section(second) == _queue_section(first)
+
+
+def test_main_shows_auto_closed_in_stage_1_and_2_tables(db_path: Path) -> None:
+    for output in (_run(["--offline"]), _run(["--offline"])):
+        assert _all_cells(output, "auto_closed") == [["auto_closed", "0"]] * 2
 
 
 def test_main_reset_starts_from_an_empty_database(db_path: Path) -> None:

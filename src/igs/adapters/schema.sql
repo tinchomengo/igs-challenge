@@ -46,12 +46,15 @@ CREATE TABLE IF NOT EXISTS messages (
     classifier TEXT
 );
 
+-- status: 'resolved' means a person decided; 'auto_closed' means the program stopped
+-- raising it (a raised auto_closed item reopens). A database created before
+-- 'auto_closed' existed keeps the old CHECK: run with --reset once.
 CREATE TABLE IF NOT EXISTS review_items (
     id INTEGER PRIMARY KEY,
     entity_type TEXT NOT NULL,
     entity_ref TEXT NOT NULL,
     reason_code TEXT NOT NULL,
     details TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'auto_closed')),
     UNIQUE (entity_type, entity_ref, reason_code)
 );

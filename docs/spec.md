@@ -81,6 +81,7 @@ Claude Code reads `AGENTS.md` natively when no `CLAUDE.md` exists (v2.1.277+). N
 igs-challenge/
 ├── AGENTS.md
 ├── README.md
+├── QUICKSTART.md                 # setup, LLM mode, checks, break-it scenarios, troubleshooting
 ├── main.py
 ├── pyproject.toml · uv.lock · .python-version
 ├── .gitignore                    # caches, .venv, var/, .env, .claude/settings.local.json
@@ -156,7 +157,9 @@ Sources return raw strings. Normalization happens in the domain.
    - Booking: `INSERT ... ON CONFLICT(booking_id) DO UPDATE` of the source fields (the sheet is the source of truth for bookings). On insert, `status` starts equal to `source_status`.
    - Flags on the booking: `invalid_email` (details: missing or malformed; customer keyed by phone), `invalid_amount` (details: missing or the raw value), `invalid_date`, `invalid_source_status`.
 
-Counters: `customers_inserted`, `customers_existing`, `bookings_upserted`, `duplicate_rows`.
+3. **Auto-close.** The stage collects every flag it raises this run. In the same transaction, an `open` item with a stage-1 code (`BOOKING_STAGE_CODES` in `domain/models.py`: `invalid_email`, `invalid_amount`, `invalid_date`, `invalid_source_status`, `unidentifiable_customer`, `conflicting_duplicate_row`) that wasn't raised becomes `auto_closed`. A raised item that is `auto_closed` reopens as `open` with refreshed details. A `resolved` item stays `resolved`, raised or not. A booking that leaves the sheet has its stage-1 items auto-closed (the sheet is the source of truth).
+
+Counters: `customers_inserted`, `customers_existing`, `bookings_upserted`, `duplicate_rows`, `auto_closed`.
 
 ### 7.4 Stage 2: payments (one transaction)
 
@@ -209,10 +212,13 @@ Flags from reconciliation:
 | `payment_on_cancelled_booking` | payment_event | `on_cancelled`          | amount, a possible refund                                           |
 | `payment_amount_unverifiable`  | payment_event | `unverifiable`          | booking has no valid amount                                         |
 | `partial_payment`              | booking       | status `partially_paid` | paid vs. amount                                                     |
+| `invalid_provider_status`      | payment_event | provider status not `approved`, `rejected` or `pending` | the status received; not applied    |
 
 `rejected` and `pending` don't create review items; they're normal provider states and appear in message context (M-02).
 
-Counters: `events_new`, `events_already_stored`, then outcome totals (`applied`, `overpayment`, `orphan`, `on_cancelled`, `rejected`, `pending`, `unverifiable`).
+**Auto-close.** Reconciliation flags are recomputed from all stored events on every run, so the stage collects them all. In the same transaction, an `open` item with a reconcile code (`RECONCILE_CODES` in `domain/models.py`: the six codes in the table above) that wasn't raised becomes `auto_closed`. Example: an installment that completes R-1018 auto-closes its `partial_payment`. A raised item that is `auto_closed` reopens as `open` with refreshed details. A `resolved` item stays `resolved`. `event_id_conflict` is never auto-closed: it's raised only in the run where the conflicting payload is delivered, so its absence on a later run says nothing.
+
+Counters: `events_new`, `events_already_stored`, then outcome totals (`applied`, `overpayment`, `orphan`, `on_cancelled`, `rejected`, `pending`, `unverifiable`), then `auto_closed`.
 
 ### 7.5 Stage 3: messages (one transaction per message)
 
@@ -261,7 +267,7 @@ class MessageClassifier(Protocol):
 
 Counters: `classified`, `already_classified`, `failed`.
 
-Review items are not counted per stage: the `review_items` row of the `Database` table (section 2) shows how many each run added.
+New review items are not counted per stage: the `review_items` row of the `Database` table (section 2) shows how many each run added. Stages 1 and 2 count only their auto-closures (`auto_closed`). Message items are never auto-closed, because messages are classified once.
 
 ## 8. Data model (`schema.sql`)
 
@@ -273,9 +279,19 @@ Five tables, each with a natural key. Use `INTEGER PRIMARY KEY` without `AUTOINC
 | `bookings`       | `booking_id` TEXT PK                                                 | `customer_id` FK NULL, `name_raw`, `trip`, `trip_date`, `amount_usd_cents` NULL, `amount_raw`, `source_status`, `status` |
 | `payment_events` | `event_id` TEXT PK                                                   | `booking_id` (no FK: orphans allowed), `amount_usd_cents` NULL, `provider_status`, `occurred_at`, `raw_json`, `outcome` NULL  |
 | `messages`       | `message_id` TEXT PK                                                 | `booking_id`, `text`, `category` NULL, `intents` (JSON) NULL, `confidence` NULL, `reason` NULL, `classifier` NULL  |
-| `review_items`   | `id` INTEGER PK; UNIQUE (`entity_type`, `entity_ref`, `reason_code`) | `details`, `status` (`open` \| `resolved`, default `open`)                                                         |
+| `review_items`   | `id` INTEGER PK; UNIQUE (`entity_type`, `entity_ref`, `reason_code`) | `details`, `status` (`open` \| `resolved` \| `auto_closed`, default `open`)                                        |
 
-Review items are written with `ON CONFLICT (...) DO UPDATE SET details = excluded.details`: one item per problem, however many runs.
+Review items are written with one upsert: one item per problem, however many runs.
+
+```sql
+INSERT INTO review_items (entity_type, entity_ref, reason_code, details)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (entity_type, entity_ref, reason_code) DO UPDATE SET
+    details = excluded.details,
+    status = CASE WHEN review_items.status = 'auto_closed' THEN 'open' ELSE review_items.status END;
+```
+
+`resolved` means a person decided; the program never changes it. `auto_closed` means the program stopped raising the item (stages 1 and 2, sections 7.3 and 7.4); raising it again reopens it. The schema uses `CREATE TABLE IF NOT EXISTS`, so a database created before `auto_closed` existed keeps the old `CHECK`: run with `--reset` once. There is no migration code.
 
 Money is stored as integer cents (`amount_usd_cents INTEGER`): no float anywhere, no sqlite adapters; format as dollars only for display. `payment_events.amount_usd_cents` is nullable so a malformed notice is still stored (`raw_json` keeps the payload) and flagged, instead of failing the whole payments transaction. Columns not marked NULL are `NOT NULL`, except values that can legitimately be missing (`email_norm`, `phone_norm`, `trip_date`). Raw columns (`email_raw`, `amount_raw`) are stored as received, empty string included. The only `CHECK` is on `review_items.status`.
 
@@ -320,6 +336,7 @@ Jira-style hierarchy: **Epic → Story | Task.** A Story delivers behavior a use
 | IGS-E3 Payments   | Payment events drive booking status safely            | IGS-6                        |
 | IGS-E4 Messages   | Customer messages triaged by AI with human fallback   | IGS-8                        |
 | IGS-E5 Delivery   | Observable runs, docs, releases                       | IGS-7, IGS-9, IGS-10, IGS-11 |
+| IGS-E6 Refinement | Clearer output, docs and a release after submission   | IGS-12, IGS-13, IGS-14, IGS-15 |
 
 ### User stories
 
@@ -329,6 +346,7 @@ Jira-style hierarchy: **Epic → Story | Task.** A Story delivers behavior a use
 | IGS-6 | As an **ops team member**, I want payment events to update booking status automatically, with anything that doesn't reconcile flagged, so that no payment is counted twice and I only handle exceptions.                             | FR-3, FR-4, FR-5 (payment items); `reconcile()` unit tests per §10               | 35   | IGS-5      |
 | IGS-8 | As a **customer support agent**, I want each customer message classified by intent, with uncertain or sensitive ones flagged with their booking's payment context, so that I answer the right ones first and with the facts at hand. | FR-6, FR-7; NFR-3 (no re-classification); no real LLM in tests                   | 25   | IGS-6      |
 | IGS-9 | As an **ops team member**, I want each run to show what changed per stage and the open review queue, so that I know what needs my attention and can see a re-run changed nothing.                                                    | Stage tables and queue grouped by reason code (§2); NFR-1 idempotency test green | 10   | IGS-8      |
+| IGS-13 | As an **ops team member**, I want review items whose cause no longer holds to be closed automatically on the next run, so that the queue only shows open problems. | An extra installment that completes R-1018 auto-closes its `partial_payment` item (queue 15 → 14); `event_id_conflict` and message items are never auto-closed; NFR-1 idempotency test green. | 15   | IGS-9      |
 
 ### Tasks
 
@@ -341,7 +359,10 @@ Jira-style hierarchy: **Epic → Story | Task.** A Story delivers behavior a use
 | IGS-7  | Release 1: `develop` → `main` (foundation, CRM, payments)                                                                                                           | — (release PR) | 5       | IGS-3, IGS-6 |
 | IGS-10 | README                                                                                                                                                              | `docs/`        | 15      | IGS-9        |
 | IGS-11 | Release 2: `develop` → `main` (submitted version)                                                                                                                   | — (release PR) | 5       | IGS-10       |
-|        | **Total (stories + tasks)**                                                                                                                                         |                | **160** |              |
+| IGS-12 | Readable time gap in the `suspected_double_charge` details                                                                                                          | `chore/`       | 5       | IGS-6        |
+| IGS-14 | `QUICKSTART.md`                                                                                                                                                     | `docs/`        | 5       | IGS-10       |
+| IGS-15 | Release 3: `develop` → `main` (refinement)                                                                                                                          | — (release PR) | 5       | IGS-12, IGS-13, IGS-14 |
+|        | **Total (stories + tasks)**                                                                                                                                         |                | **190** |              |
 
 IGS-8 depends on IGS-6 because enrichment reads payment facts. If time runs over, cut the PR template first, then polish in the CLI output; never a story.
 
@@ -351,15 +372,15 @@ IGS-8 depends on IGS-6 because enrichment reads payment facts. If time runs over
 | ----------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | Confidence threshold                      | 0.75, module constant                                                     | Self-reported confidence is poorly calibrated; the hard rules carry most of the safety |
 | Confirmed bookings with no payment events | Trusted; surfaced only through message context (R-1017)                   | Flagging all of them would flood the queue                                             |
-| Review item lifecycle                     | Created and updated by the program; resolved by a person; no auto-resolve | Auto-resolve is out of scope                                                           |
+| Review item lifecycle                     | Created and updated by the program. Recomputed codes (stages 1 and 2) are auto-closed when no longer raised and reopened when raised again. `resolved` means a person decided and is never changed by the program. `event_id_conflict` and message items are never auto-closed | The queue shows only current problems without overriding a person |
 | Same email, different phone               | First seen wins (not present in the data)                                 | Keep identity rules simple and stable                                                  |
 
 ## 13. README outline
 
-1. What it does and how to run it (three commands).
+1. What it does and how to run it (three commands; everything else in `QUICKSTART.md`).
 2. Data issues found, each mapped to its rule (sections 7.2 to 7.5).
 3. How a payment is never registered twice: the `event_id` primary key with insert-or-ignore, the overpayment rule, derived status.
 4. Decisions, including each ambiguity in the brief and section 12.
 5. How I validate code as the only engineer: story branch → PR → CI (`quality`, `tests` with the idempotency check) → squash → release PR.
-6. Left out and why: webhook endpoint (`POST /webhooks/payments` calling the same stage), real HubSpot/Airtable/Postgres adapters, refunds, review UI, auto-resolving review items, re-classifying on prompt changes.
+6. Left out and why: webhook endpoint (`POST /webhooks/payments` calling the same stage), real HubSpot/Airtable/Postgres adapters, refunds, review UI, re-classifying on prompt changes.
 7. How I used AI: Claude Code with AGENTS.md, hooks, plan mode from this spec, and my review on every PR.

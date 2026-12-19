@@ -6,6 +6,7 @@ from pathlib import Path
 
 from igs.adapters.classifiers import ClassificationError, MessageClassifier
 from igs.adapters.db import (
+    auto_close_review_items,
     count_classified_messages,
     customer_id_by_key,
     insert_customer_if_new,
@@ -24,7 +25,13 @@ from igs.adapters.db import (
 )
 from igs.adapters.sources import read_bookings, read_messages, read_payment_events
 from igs.domain.bookings import dedupe_rows, prepare_booking
-from igs.domain.models import Outcome, PaymentEvent
+from igs.domain.models import (
+    BOOKING_STAGE_CODES,
+    RECONCILE_CODES,
+    Outcome,
+    PaymentEvent,
+    ReviewFlag,
+)
 from igs.domain.payments import (
     event_id_conflict_flag,
     prepare_payment_event,
@@ -39,6 +46,7 @@ class CustomersAndBookingsCounters:
     customers_existing: int = 0
     bookings_upserted: int = 0
     duplicate_rows: int = 0
+    auto_closed: int = 0
 
 
 @dataclass
@@ -52,6 +60,7 @@ class PaymentsCounters:
     rejected: int = 0
     pending: int = 0
     unverifiable: int = 0
+    auto_closed: int = 0
 
 
 @dataclass
@@ -64,10 +73,15 @@ class MessagesCounters:
 def run_customers_and_bookings(
     conn: sqlite3.Connection, bookings_path: str | Path
 ) -> CustomersAndBookingsCounters:
-    """Stage 1 (spec §7.3): load customers and bookings, flag bad data."""
+    """Stage 1 (spec §7.3): load customers and bookings, flag bad data.
+
+    Every flag is recomputed from the whole sheet, so open stage-1 items that
+    aren't raised this run are auto-closed in the same transaction.
+    """
     deduped = dedupe_rows(read_bookings(bookings_path))
     counters = CustomersAndBookingsCounters(duplicate_rows=deduped.duplicate_rows)
     counted_keys: set[str] = set()
+    raised: list[ReviewFlag] = list(deduped.flags)
 
     with conn:
         for flag in deduped.flags:
@@ -94,6 +108,11 @@ def run_customers_and_bookings(
 
             for flag in prepared.flags:
                 upsert_review_item(conn, flag)
+            raised.extend(prepared.flags)
+
+        counters.auto_closed = auto_close_review_items(
+            conn, BOOKING_STAGE_CODES, raised
+        )
 
     return counters
 
@@ -106,9 +125,12 @@ def run_payments(
     Events are facts and are only inserted. Outcomes and booking statuses are
     derived state: recomputed for every booking and every orphan booking_id on
     each run, then written in place, so re-runs and late corrections converge.
+    Open reconcile items that aren't raised this run are auto-closed in the same
+    transaction; `event_id_conflict` never is.
     """
     events = [prepare_payment_event(row) for row in read_payment_events(payments_path)]
     counters = PaymentsCounters()
+    raised: list[ReviewFlag] = []
 
     with conn:
         for event in events:
@@ -142,6 +164,9 @@ def run_payments(
                 update_booking_status(conn, booking.booking_id, result.status)
             for flag in result.flags:
                 upsert_review_item(conn, flag)
+            raised.extend(result.flags)
+
+        counters.auto_closed = auto_close_review_items(conn, RECONCILE_CODES, raised)
 
     return counters
 
