@@ -81,6 +81,7 @@ Claude Code reads `AGENTS.md` natively when no `CLAUDE.md` exists (v2.1.277+). N
 igs-challenge/
 ├── AGENTS.md
 ├── README.md
+├── QUICKSTART.md                 # setup, LLM mode, checks, break-it scenarios, troubleshooting
 ├── main.py
 ├── pyproject.toml · uv.lock · .python-version
 ├── .gitignore                    # caches, .venv, var/, .env, .claude/settings.local.json
@@ -376,7 +377,7 @@ IGS-8 depends on IGS-6 because enrichment reads payment facts. If time runs over
 
 ## 13. README outline
 
-1. What it does and how to run it (three commands).
+1. What it does and how to run it (three commands; everything else in `QUICKSTART.md`).
 2. Data issues found, each mapped to its rule (sections 7.2 to 7.5).
 3. How a payment is never registered twice: the `event_id` primary key with insert-or-ignore, the overpayment rule, derived status.
 4. Decisions, including each ambiguity in the brief and section 12.
