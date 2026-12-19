@@ -1,6 +1,7 @@
 """Acceptance and idempotency on the real input files (spec §9, §10)."""
 
 import json
+import shutil
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from igs.adapters.classifiers import ClassificationError, KeywordClassifier
-from igs.adapters.db import connect
+from igs.adapters.db import connect, list_open_review_items
 from igs.adapters.sources import read_messages
 from igs.domain.models import Category, Classification
 from igs.pipeline import (
@@ -307,14 +308,66 @@ def test_pipeline_rerun_changes_nothing(conn: sqlite3.Connection) -> None:
     first_dump = list(conn.iterdump())
 
     spy = SpyClassifier()
-    _, second, messages = _run_all(conn, spy)
+    bookings, second, messages = _run_all(conn, spy)
 
     assert list(conn.iterdump()) == first_dump
     assert second.events_new == 0
     assert second.events_already_stored == 11
+    assert second.auto_closed == 0
     assert (second.applied, second.overpayment) == (first.applied, first.overpayment)
     assert spy.calls == 0
     assert messages == MessagesCounters(classified=0, already_classified=10, failed=0)
+    assert bookings.auto_closed == 0
+
+
+def test_installment_completing_r1018_auto_closes_partial_payment(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    # Copies only: data/input/ is never edited.
+    inputs = tmp_path / "input"
+    inputs.mkdir()
+    for source in (BOOKINGS_PATH, PAYMENTS_PATH, MESSAGES_PATH):
+        shutil.copy(source, inputs / source.name)
+    bookings_path = inputs / BOOKINGS_PATH.name
+    payments_path = inputs / PAYMENTS_PATH.name
+    messages_path = inputs / MESSAGES_PATH.name
+
+    run_customers_and_bookings(conn, bookings_path)
+    run_payments(conn, payments_path)
+    run_messages(conn, messages_path, SpyClassifier())
+    assert len(list_open_review_items(conn)) == 15
+
+    events = json.loads(payments_path.read_text(encoding="utf-8"))
+    events.append(
+        {
+            "evento_id": "evt_011",
+            "reserva_id": "R-1018",
+            "monto_usd": 1200,
+            "estado": "aprobado",
+            "fecha": "2026-12-13T10:00:00Z",
+        }
+    )
+    payments_path.write_text(json.dumps(events), encoding="utf-8")
+
+    bookings = run_customers_and_bookings(conn, bookings_path)
+    payments = run_payments(conn, payments_path)
+    run_messages(conn, messages_path, SpyClassifier())
+
+    assert (
+        _scalar(conn, "SELECT status FROM bookings WHERE booking_id = 'R-1018'")
+        == "confirmed"
+    )
+    assert (
+        _scalar(
+            conn,
+            "SELECT status FROM review_items"
+            " WHERE entity_ref = 'R-1018' AND reason_code = 'partial_payment'",
+        )
+        == "auto_closed"
+    )
+    assert len(list_open_review_items(conn)) == 14
+    assert (payments.events_new, payments.auto_closed) == (1, 1)
+    assert bookings.auto_closed == 0
 
 
 def test_failed_message_stays_unclassified_and_is_retried(

@@ -75,6 +75,37 @@ class ReasonCode(StrEnum):
     SENSITIVE_CATEGORY = "sensitive_category"
 
 
+BOOKING_STAGE_CODES = frozenset(
+    {
+        ReasonCode.INVALID_EMAIL,
+        ReasonCode.INVALID_AMOUNT,
+        ReasonCode.INVALID_DATE,
+        ReasonCode.INVALID_SOURCE_STATUS,
+        ReasonCode.UNIDENTIFIABLE_CUSTOMER,
+        ReasonCode.CONFLICTING_DUPLICATE_ROW,
+    }
+)
+"""Stage 1 codes: recomputed from the whole sheet on every run, so auto-closable."""
+
+RECONCILE_CODES = frozenset(
+    {
+        ReasonCode.ORPHAN_PAYMENT,
+        ReasonCode.SUSPECTED_DOUBLE_CHARGE,
+        ReasonCode.PAYMENT_ON_CANCELLED_BOOKING,
+        ReasonCode.PAYMENT_AMOUNT_UNVERIFIABLE,
+        ReasonCode.PARTIAL_PAYMENT,
+        ReasonCode.INVALID_PROVIDER_STATUS,
+    }
+)
+"""Codes `reconcile()` raises: recomputed from all stored events on every run,
+so auto-closable.
+
+Left out on purpose: `event_id_conflict` is raised only in the run where the
+conflicting payload is delivered, and message codes come from a classification
+made once. Neither is recomputed, so neither is ever auto-closed.
+"""
+
+
 @dataclass(frozen=True)
 class BookingRow:
     """One row of the bookings sheet: English field names, raw string values."""

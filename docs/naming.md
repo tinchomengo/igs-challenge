@@ -72,7 +72,7 @@ The slug is `kebab-case`, 1–3 words. Release PRs go straight from `develop` to
 ```
 
 - Types: `feat`, `fix`, `test`, `refactor`, `chore`, `ci`, `docs`.
-- Scopes: `crm`, `payments`, `messages`, `cli`, `ci`, `agents`, `repo`.
+- Scopes: `crm`, `payments`, `messages`, `review`, `cli`, `ci`, `agents`, `repo`.
 - Example: `feat(payments): reconcile events from the ledger (IGS-6)`.
 - The squash commit on `develop` uses the PR title.
 - Release PR title: `release: <n> - <summary> (IGS-<key>)`, for example `release: 1 - setup, crm and payments (IGS-7)`.

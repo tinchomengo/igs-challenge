@@ -14,6 +14,8 @@ uv run python main.py --offline           # keyword classifier, no API key
 uv run python main.py --offline --reset   # delete var/app.db first (also works without --offline)
 ```
 
+A database created before auto-close (IGS-13) has the old `status` CHECK: run with `--reset` once.
+
 **With an LLM:** create `.env` from `.env.example` and set `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`. Any OpenAI-compatible endpoint whose model supports tool calling works; for example Groq: `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=openai/gpt-oss-120b`. Then:
 
 ```bash
@@ -106,7 +108,7 @@ Checked by `test_fr4_never_registers_a_payment_twice` and `test_pipeline_rerun_c
 - **Observed with a real model** (Groq, `openai/gpt-oss-120b`): confidence was 0.95–0.99 on every message, including the vague small talk in M-05. The threshold alone would have missed it; the intent rules flagged it (`multiple_intents`). M-06 came back with `booking_change` as its main category, and the any-intent rule still sent it to a person.
 - **`src/` layout;** GitHub Actions pinned to full commit SHAs.
 - **Input protection is layered:** agent instructions, an `Edit` deny rule on `data/input/`, PR review, and tests pinned to the input data.
-- **Review items are resolved by people,** never auto-resolved by the program.
+- **Review items whose condition no longer holds are auto-closed; people resolve the rest.** Stages 1 and 2 recompute their flags on every run. An open item they no longer raise becomes `auto_closed` (counted in each stage's `auto_closed`), and one raised again reopens. Example: an installment that completes R-1018 closes its `partial_payment`. `resolved` means a person decided, and the program never changes it. `event_id_conflict` (raised only in the run that delivers the conflict) and message items (classified once) are never auto-closed.
 - **Free LLM tiers may train on prompts.** That's acceptable here because the data is the exercise's sample data.
 
 ## 5. How I validate code as the only engineer
@@ -134,7 +136,7 @@ uv run pytest
 - **`POST /webhooks/payments`:** a real provider would push events. The endpoint would call the same `run_payments` stage; the `event_id` guard already makes redeliveries safe.
 - **Real HubSpot, Airtable and Postgres adapters:** no real integrations were required. Sources and the DB are plain modules (the seams), and the SQL is plain enough to run on Postgres.
 - **Refunds:** the program flags a "possible refund"; moving money is a human decision.
-- **A review UI, and auto-resolving review items:** the queue is a table; people resolve items.
+- **A review UI:** the queue is a table; people resolve items.
 - **Re-classifying when the prompt changes:** messages are classified once (0 LLM calls on re-runs). Re-classifying would need a prompt version on each row.
 - **LLM output in CI:** CI stays deterministic, offline and free of secrets. Tests use the keyword classifier and fakes, never the real LLM.
 
