@@ -320,6 +320,7 @@ Jira-style hierarchy: **Epic → Story | Task.** A Story delivers behavior a use
 | IGS-E3 Payments   | Payment events drive booking status safely            | IGS-6                        |
 | IGS-E4 Messages   | Customer messages triaged by AI with human fallback   | IGS-8                        |
 | IGS-E5 Delivery   | Observable runs, docs, releases                       | IGS-7, IGS-9, IGS-10, IGS-11 |
+| IGS-E6 Refinement | Clearer output, docs and a release after submission   | IGS-12, IGS-13, IGS-14, IGS-15 |
 
 ### User stories
 
@@ -329,6 +330,7 @@ Jira-style hierarchy: **Epic → Story | Task.** A Story delivers behavior a use
 | IGS-6 | As an **ops team member**, I want payment events to update booking status automatically, with anything that doesn't reconcile flagged, so that no payment is counted twice and I only handle exceptions.                             | FR-3, FR-4, FR-5 (payment items); `reconcile()` unit tests per §10               | 35   | IGS-5      |
 | IGS-8 | As a **customer support agent**, I want each customer message classified by intent, with uncertain or sensitive ones flagged with their booking's payment context, so that I answer the right ones first and with the facts at hand. | FR-6, FR-7; NFR-3 (no re-classification); no real LLM in tests                   | 25   | IGS-6      |
 | IGS-9 | As an **ops team member**, I want each run to show what changed per stage and the open review queue, so that I know what needs my attention and can see a re-run changed nothing.                                                    | Stage tables and queue grouped by reason code (§2); NFR-1 idempotency test green | 10   | IGS-8      |
+| IGS-13 | As an **ops team member**, I want review items whose cause no longer holds to be closed automatically on the next run, so that the queue only shows open problems. | An extra installment that completes R-1018 auto-closes its `partial_payment` item (queue 15 → 14); `event_id_conflict` and message items are never auto-closed; NFR-1 idempotency test green. | 15   | IGS-9      |
 
 ### Tasks
 
@@ -341,7 +343,10 @@ Jira-style hierarchy: **Epic → Story | Task.** A Story delivers behavior a use
 | IGS-7  | Release 1: `develop` → `main` (foundation, CRM, payments)                                                                                                           | — (release PR) | 5       | IGS-3, IGS-6 |
 | IGS-10 | README                                                                                                                                                              | `docs/`        | 15      | IGS-9        |
 | IGS-11 | Release 2: `develop` → `main` (submitted version)                                                                                                                   | — (release PR) | 5       | IGS-10       |
-|        | **Total (stories + tasks)**                                                                                                                                         |                | **160** |              |
+| IGS-12 | Readable time gap in the `suspected_double_charge` details                                                                                                          | `chore/`       | 5       | IGS-6        |
+| IGS-14 | `QUICKSTART.md`                                                                                                                                                     | `docs/`        | 5       | IGS-10       |
+| IGS-15 | Release 3: `develop` → `main` (refinement)                                                                                                                          | — (release PR) | 5       | IGS-12, IGS-13, IGS-14 |
+|        | **Total (stories + tasks)**                                                                                                                                         |                | **190** |              |
 
 IGS-8 depends on IGS-6 because enrichment reads payment facts. If time runs over, cut the PR template first, then polish in the CLI output; never a story.
 
